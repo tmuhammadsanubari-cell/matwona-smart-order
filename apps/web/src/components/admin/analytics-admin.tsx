@@ -18,17 +18,23 @@ interface AnalyticsData {
   paymentMethods: Array<{ method: string; count: number; total: number }>;
 }
 
-export function AnalyticsAdmin() {
+function getInitialDates() {
   const today = new Date().toISOString().slice(0, 10);
   const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  return { today, sevenDaysAgo };
+}
 
-  const [dateRange, setDateRange] = useState({ from: sevenDaysAgo, to: today });
+export function AnalyticsAdmin() {
+  const [{ today, sevenDaysAgo }] = useState(getInitialDates);
+  const [dateRange, setDateRange] = useState(() => ({ from: sevenDaysAgo, to: today }));
   const [data, setData] = useState<AnalyticsData | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     let active = true;
-    setLoading(true);
+    Promise.resolve().then(() => {
+      if (active) setLoading(true);
+    });
     staffFetch<AnalyticsData>(`/analytics/summary?from=${dateRange.from}&to=${dateRange.to}`)
       .then((res) => {
         if (active) setData(res);
@@ -198,7 +204,7 @@ export function AnalyticsAdmin() {
         <Card className="flex flex-col gap-4">
           <div className="flex items-center justify-between">
             <h2 className="text-base font-extrabold text-ink">Jam Sibuk Outlet (Peak Hours)</h2>
-            <span className="text-xs font-bold text-muted">10.00 – 21.00 WIB</span>
+            <span className="text-xs font-bold text-muted">11.00 – 21.00 WIB</span>
           </div>
           <div className="flex h-44 items-end gap-1.5 px-1">
             {(data?.peakHours ?? []).map((p) => {

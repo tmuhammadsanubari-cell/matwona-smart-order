@@ -34,6 +34,9 @@
   /* Desain memakai teks #8a968f (±2,4:1); diganti neutral agar lolos NFR-014. */
   --color-disabled: #dde3d7;
 
+  /* Warna resmi logo WhatsApp; hanya untuk tombol ikon WhatsApp, bukan untuk teks. */
+  --color-whatsapp: #25d366;
+
   /* Placeholder foto menu per jenis (hanya latar + ikon dekoratif, tanpa teks). */
   --color-photo-tuna: #f4dcc8;
   --color-photo-tuna-ink: #7e5e49;
@@ -86,6 +89,35 @@
   }
 }
 
+/* Animasi landing page (FR-012): hero saat halaman dibuka, blok lain saat masuk layar (komponen Reveal). */
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    translate: 0 1.5rem;
+  }
+}
+
+/* Tanpa opacity agar foto hero tetap terhitung sejak render pertama (LCP). */
+@keyframes grow-in {
+  from {
+    scale: 0.94;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:has([data-page-kind='place']) {
+    scroll-behavior: smooth;
+  }
+
+  [data-reveal='hidden'] {
+    opacity: 0;
+  }
+
+  [data-reveal='shown'] {
+    animation: rise-in 600ms ease-out var(--reveal-delay, 0ms) backwards;
+  }
+}
+
 @layer base {
   html {
     -webkit-tap-highlight-color: transparent;
@@ -99,5 +131,30 @@
   :focus-visible {
     outline: 3px solid var(--color-accent);
     outline-offset: 2px;
+  }
+}
+
+@media print {
+  body * {
+    visibility: hidden !important;
+  }
+
+  #thermal-receipt-paper,
+  #thermal-receipt-paper * {
+    visibility: visible !important;
+  }
+
+  #thermal-receipt-paper {
+    position: fixed !important;
+    left: 0 !important;
+    top: 0 !important;
+    width: 80mm !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 4mm !important;
+    border: none !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    color: #000000 !important;
   }
 }

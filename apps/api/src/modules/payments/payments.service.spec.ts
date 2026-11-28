@@ -2,7 +2,6 @@ import crypto from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { ConfigService } from '@nestjs/config';
 import { ErrorCode } from 'shared';
-import { AppException } from '../../common/app.exception.js';
 import { PaymentRecordStatus, PaymentStatus, OrderStatus } from '../../generated/prisma/client.js';
 import type { PrismaService } from '../../prisma/prisma.service.js';
 import type { PublicMenuService } from '../menu/public-menu.service.js';
@@ -172,6 +171,28 @@ describe('PaymentsService (FR-005, NFR-008)', () => {
       expect(service.verifySignature(orderId, statusCode, grossAmount, validHash)).toBe(true);
       expect(service.verifySignature(orderId, statusCode, grossAmount, 'invalid-hash')).toBe(false);
     });
+
+    it.each(['', 'SB-Mid-server-xxxxxxxx'])(
+      'menolak webhook bila Server Key belum dikonfigurasi (%j)',
+      async (serverKey) => {
+        const { service, prisma } = setup(serverKey);
+        const signatureKey = crypto
+          .createHash('sha512')
+          .update(`MTW-261119-000120035000.00${serverKey}`)
+          .digest('hex');
+
+        await expect(
+          service.handleNotification({
+            order_id: 'MTW-261119-0001',
+            status_code: '200',
+            gross_amount: '35000.00',
+            signature_key: signatureKey,
+            transaction_status: 'settlement',
+          }),
+        ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
+        expect(prisma.order.update).not.toHaveBeenCalled();
+      },
+    );
   });
 
   describe('handleNotification (Webhook Midtrans)', () => {

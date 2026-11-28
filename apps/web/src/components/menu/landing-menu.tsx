@@ -1,9 +1,9 @@
 'use client';
 
 import Image from 'next/image';
-import Link from 'next/link';
 import { useState } from 'react';
 import { MATWONA_CATALOG, formatRupiah, type CatalogItem } from 'shared';
+import { Reveal } from '@/components/landing/reveal';
 import { BottomSheet } from '@/components/ui/bottom-sheet';
 
 const PRINTED_MENUS = [
@@ -39,7 +39,7 @@ export function LandingMenu() {
 
   return (
     <section id="menu" className="mx-auto max-w-6xl scroll-mt-36 px-4 pt-6 pb-20 sm:px-6 sm:pb-28">
-      <div className="rounded-[32px] border-2 border-primary/15 bg-surface p-4 shadow-xl shadow-primary/5 sm:p-10 lg:p-12">
+      <Reveal className="rounded-[32px] border-2 border-primary/15 bg-surface p-4 shadow-xl shadow-primary/5 sm:p-10 lg:p-12">
         <div className="flex flex-col justify-between gap-6 border-b border-line pb-6 md:flex-row md:items-end">
           <div>
             <span className="text-xs font-black tracking-widest text-primary uppercase">
@@ -52,12 +52,6 @@ export function LandingMenu() {
               Dua dunia, satu meja. Pilih olahan tuna, ayam kampung, sampai kopi favoritmu.
             </p>
           </div>
-          <Link
-            href="/m/matwona/t/tok-meja-01"
-            className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-xl bg-primary px-5 py-3 text-xs font-black text-cream transition hover:bg-primary-hover"
-          >
-            Buka Menu Meja Digital →
-          </Link>
         </div>
 
         <div className="mt-6 flex flex-col gap-3">
@@ -201,22 +195,14 @@ export function LandingMenu() {
           </div>
         </details>
         <p className="mt-5 text-xs leading-relaxed text-muted">
-          Harga dalam rupiah. Ketersediaan dan harga saat memesan mengikuti menu meja digital.
+          Harga dalam rupiah. Pemesanan dilakukan di outlet dengan scan QR di meja.
         </p>
-      </div>
+      </Reveal>
 
       <BottomSheet
         open={activeItem !== null}
         onClose={() => setActiveItem(null)}
         title={activeItem?.name ?? 'Detail menu'}
-        footer={
-          <Link
-            href="/m/matwona/t/tok-meja-01"
-            className="flex min-h-12 w-full items-center justify-center rounded-control bg-primary px-4 py-3 text-sm font-bold text-cream hover:bg-primary-hover"
-          >
-            Buka Menu Meja Digital →
-          </Link>
-        }
       >
         {activeItem && (
           <div className="flex flex-col gap-4 pb-2">
