@@ -204,7 +204,7 @@ export function AnalyticsAdmin() {
         <Card className="flex flex-col gap-4">
           <div className="flex items-center justify-between">
             <h2 className="text-base font-extrabold text-ink">Jam Sibuk Outlet (Peak Hours)</h2>
-            <span className="text-xs font-bold text-muted">10.00 – 21.00 WIB</span>
+            <span className="text-xs font-bold text-muted">11.00 – 21.00 WIB</span>
           </div>
           <div className="flex h-44 items-end gap-1.5 px-1">
             {(data?.peakHours ?? []).map((p) => {
