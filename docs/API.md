@@ -67,7 +67,7 @@ Catatan implementasi (S1-06):
 
 Catatan implementasi (S2-01, S2-02):
 - `POST /public/orders/:code/pay` (S2-01): Membuat transaksi Snap QRIS dengan batas waktu 15 menit. Wajib header `X-Table-Token` dari meja yang memesan. Mengembalikan `{ orderCode, snapToken, redirectUrl, expiresAt }`. Bila Midtrans API sedang mock/sandbox placeholder, token otomatis disimulasikan agar alur tetap berjalan.
-- `POST /payments/midtrans/notification` (S2-02): Webhook publik notifikasi status transaksi Midtrans. Wajib verifikasi signature SHA-512 `SHA512(order_id + status_code + gross_amount + serverKey)`. Idempoten (jika sudah PAID, abaikan). Pada status `settlement` / `capture`, pesanan ditandai `PAID` dan dipancarkan event `payment.updated`. Pada `expire`, `cancel`, atau `deny`, pesanan dibatalkan (`CANCELLED`), stok dikembalikan ke database, dan event `payment.updated` dipancarkan ke kasir dan pelanggan.
+- `POST /payments/midtrans/notification` (S2-02): Webhook publik notifikasi status transaksi Midtrans. Wajib verifikasi signature SHA-512 `SHA512(order_id + status_code + gross_amount + serverKey)`. Signature tidak valid, atau `MIDTRANS_SERVER_KEY` kosong/masih placeholder (`xxxx`), → 403 `FORBIDDEN`. Untuk simulasi lokal, isi key dummy yang mengandung `mock`: charge disimulasikan dan signature webhook dihitung dengan key tersebut. Idempoten (jika sudah PAID, abaikan). Pada status `settlement` / `capture`, pesanan ditandai `PAID` dan dipancarkan event `payment.updated`. Pada `expire`, `cancel`, atau `deny`, pesanan dibatalkan (`CANCELLED`), stok dikembalikan ke database, dan event `payment.updated` dipancarkan ke kasir dan pelanggan.
 
 ## Pesanan (FR-006, FR-008)
 | Status | Method | Endpoint | Auth |

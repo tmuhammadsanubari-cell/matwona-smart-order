@@ -196,9 +196,10 @@ export class PaymentsService {
    */
   verifySignature(orderId: string, statusCode: string, grossAmount: string, signatureKey: string): boolean {
     const serverKey = this.config.get<string>('MIDTRANS_SERVER_KEY', '');
-    this.logger.log(`Using serverKey: [${serverKey}] (len=${serverKey.length})`);
-    if (!serverKey || serverKey.startsWith('SB-Mid-server-xxx')) {
-      return true; // Bypass signature verification in dummy mock mode
+    // Fail closed: without a secret key (empty or the documented placeholder) anyone could forge a signature.
+    if (!serverKey || serverKey.includes('xxxx')) {
+      this.logger.warn('MIDTRANS_SERVER_KEY belum diisi atau masih placeholder; webhook ditolak.');
+      return false;
     }
     const hash = crypto
       .createHash('sha512')
