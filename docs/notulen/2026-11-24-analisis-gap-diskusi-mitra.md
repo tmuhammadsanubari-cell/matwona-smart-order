@@ -38,6 +38,7 @@ Status: ✅ sudah · ⚠️ sebagian / berisiko · ❌ belum
 | 13 | Jam ramai / rekomendasi berdasarkan jam ramai (00:41) | ⚠️ | Grafik `peakHours` dan rekomendasi populer per slot waktu (`POPULAR_SLOT`) sudah ada. Belum ada saran untuk owner, misalnya kapan menyiapkan stok atau menambah staf |
 | 14 | Analitik dan AI butuh data yang banyak supaya grafiknya bermakna (24:36) | ⚠️ | S1-12, S3-01, dan S3-02 belum dikerjakan. Data transaksi asli dari Olsera belum diterima |
 | 15 | Perhitungan HPP dan margin (33:16) | ❌ | Tidak ada field HPP di skema. Mitra menyampaikan ini sebagai masukan "untuk jualan", jadi opsional untuk capstone |
+| 16 | Smart Order baru dipasang di outlet setelah semua fitur selesai. Mitra sempat mengusulkan pakai sekarang dengan dua perangkat (laptop Olsera, tablet pesanan QR) dan sinkron manual; tim memilih menunggu selesai dan mitra setuju (05:31–06:30) | ⚠️ | Bukan fitur, tapi menentukan jadwal: uji coba S3-10 baru bisa jalan setelah task S3-11 s.d. S3-22 selesai |
 
 ## Temuan penting
 

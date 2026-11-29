@@ -70,7 +70,7 @@ Prioritas: 🔴 Must · 🟡 Should · 🟢 Could
 | [ ] | S3-07 | Performa rekomendasi (impression, CTR, attach rate) + halaman rule & model | FR-019, FR-022 | 🟡 | AI, FE2 | S3-04 |
 | [x] | S3-08 | Modul & halaman promo, penerapan otomatis saat checkout | FR-020 | 🟡 | BE, FE2 | S1-06 |
 | [ ] | S3-09 | Cloud Scheduler retrain harian 03:00 WIB | FR-022 | 🟡 | AI | S3-01 |
-| [ ] | S3-10 | Uji coba di outlet Matwona (QR tercetak, data pesanan riil) | – | 🔴 | PM, QA | S2-* |
+| [ ] | S3-10 | Uji coba di outlet Matwona (QR tercetak, data pesanan riil). *Keputusan mitra 24 Nov: dipasang setelah semua fitur selesai, tidak dipakai sementara dengan sinkron manual* | – | 🔴 | PM, QA | S2-* |
 
 ## Sprint 3B — Masukan Mitra 24 Nov (Minggu 11–13, target 7 Des, paling lambat 14 Des)
 

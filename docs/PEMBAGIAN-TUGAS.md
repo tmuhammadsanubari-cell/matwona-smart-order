@@ -42,7 +42,7 @@ Kolom **Terima dari** berisi hal yang harus siap sebelum task dimulai. Kolom **S
 | – | Daftar akun Midtrans sandbox, serahkan `SERVER_KEY`/`CLIENT_KEY` sandbox lewat kanal aman (bukan commit) | 9 | – | BE (S2-01) | Belum |
 | S1-14 | Slide progres penilaian minggu 9 (bersama SA) | 9 | SA (SDD), BE (demo staging) | Dosen | `PROGRESS-W9.md` masih kerangka |
 | S0-07 | Notulen validasi mitra untuk BRS/SRS | 9–10 | Mitra | SA | **Sebagian.** Transkrip & analisis diskusi 24 Nov ada di `docs/notulen/`; ringkasannya belum masuk `LOGBOOK.md` |
-| S3-10 | Uji coba di outlet Matwona (jadwal, izin, QR tercetak) bersama QA | 13 | FE2/BE (PDF QR), BE (staging stabil) | QA (S4-04) | Belum |
+| S3-10 | Uji coba di outlet Matwona (jadwal, izin, QR tercetak) bersama QA | 13 | FE2/BE (PDF QR), BE (staging stabil) | QA (S4-04) | Belum. Keputusan mitra 24 Nov: Smart Order baru dipasang di outlet setelah semua fitur selesai, tidak dipakai sementara dengan sinkron manual. |
 | S4-04 | UAT bersama mitra + kuesioner SUS (bersama QA) | 14 | QA (skenario UAT) | Semua dev (perbaikan bug) | Belum |
 | S4-06 | Business plan / go-to-market final | 12–14 | AI (data analitik untuk argumen bisnis) | Dosen | Belum |
 | R-02 | Final presentation & demo | 15 | Semua | Dosen | Belum |
@@ -85,7 +85,7 @@ Kolom **Terima dari** berisi hal yang harus siap sebelum task dimulai. Kolom **S
 | S3-21 | Cetak otomatis tiket station saat lunas/dikonfirmasi + cetak ulang manual | 12 | BE (S3-20 agen cetak) | QA (S3-22) | Belum. Sekarang cetak masih tombol manual per kartu. |
 | S3-19 | UI nomor pager: input saat tandai lunas, tampil di kartu & status pelanggan | 12 | BE (S3-19 API) | QA | Belum |
 | S2-10 | Halaman sinkronisasi: tambah UI pemetaan kolom tersimpan | 10–11 | BE (S2-07 endpoint mapping) | QA (E2E impor CSV) | **Sebagian.** Unggah, pratinjau, log, ekspor sudah memanggil API. |
-| – | Badge "Lunas (QRIS)" otomatis di dashboard kasir saat `payment.updated` | 11 | BE (S2-02) | QA | Belum |
+| – | ~~Badge "Lunas (QRIS)" otomatis di dashboard kasir saat `payment.updated`~~ | – | – | – | **Dibatalkan.** QRIS dimatikan untuk Matwona (diskusi mitra 24 Nov); status lunas di kasir lewat "Tandai lunas" + nomor pager (S3-19). |
 | S3-06 | Dashboard analitik: grafik Recharts, palet brand, filter tanggal & sumber | 12–13 | AI (S3-05 endpoint) | QA, PM (bahan business plan) | **Sebagian.** Filter tanggal sudah ada; grafik belum (Recharts terpasang tapi belum dipakai). |
 | S3-07 | Halaman performa rekomendasi (impression, CTR, attach rate) + rule & model (bersama AI) | 13 | AI (endpoint performa) | QA | **Sebagian.** Halaman rule & model status sudah ada. |
 | S3-08 | Halaman promo admin: sesuaikan dengan aturan penerapan dari BE | 12 | BE (S3-08) | QA | **Sebagian.** CRUD promo sudah ada. |
@@ -171,7 +171,9 @@ Supaya front-end tidak menunggu back-end selesai:
 
 Format: `Peran (ID task) → Peran berikutnya (ID task)`.
 
-**A. Pembayaran QRIS (Sprint 2, jalur paling kritis)**
+**A. Pembayaran QRIS (Sprint 2; prioritas turun sejak 24 Nov)**
+
+QRIS dimatikan untuk Matwona, jadi rantai ini hanya berlaku untuk outlet yang mengaktifkan QRIS (FR-026). Jalur kritis Matwona sekarang bayar di kasir + nomor pager (S3-18, S3-19).
 
 ```
 PM  (kunci Midtrans sandbox)
@@ -179,7 +181,6 @@ PM  (kunci Midtrans sandbox)
      ├→ FE1 S2-03 UI Snap QRIS
      └→ BE  S2-02 webhook + event payment.updated
           ├→ FE1 status pesanan realtime
-          ├→ FE2 badge "Lunas" di kasir
           └→ QA  test pembayaran (simulator sandbox)
                └→ SA  sequence diagram di SDD
 ```
@@ -323,7 +324,7 @@ flowchart LR
 |:------:|----|----|-----|-----|----|----|----|
 | **9** (MVP) | S0-08, kunci Midtrans, slide S1-14 | SDD S1-14, BRS/SRS S0-07 | SEO landing S2-06 | Verifikasi S2-12, S4-08 | **Staging S1-13** | Fix `main.py`, mulai S1-12 | Smoke test staging |
 | **10** | Validasi mitra, notulen | Final BRS/SRS | S2-03 (pakai mock) | S2-10 UI mapping | S2-01, S2-02, S2-08 | S1-12 EDA | Test case pembayaran & sync |
-| **11** | Progress report Sprint 2 | Traceability, SDD QRIS | S2-03 selesai, status `payment.updated` | Badge kasir, S2-10 selesai | S2-07, S2-09 | S2-09, siapkan S3-01 | Setup Playwright |
+| **11** | Progress report Sprint 2 | Traceability, SDD QRIS | S2-03 selesai, status `payment.updated` | Verifikasi S3-11, S3-15, S3-16; S2-10 selesai | S2-07, S2-09 | S2-09, siapkan S3-01 | Setup Playwright |
 | **12** | Persiapan uji coba outlet | Kerangka user guide | S3-04 (pakai mock) | S3-06, S3-08 halaman promo | S3-03 proxy, S3-08 | S3-01, S3-03, S3-05 | Test Sprint 2, E2E alur pelanggan |
 | **13** | **S3-10 uji coba** | Laporan evaluasi model | S3-04 selesai, diskon di checkout | S3-06, S3-07 | Update staging, bug fix | S3-02, S3-07, S3-09 | **S3-10 uji coba**, E2E admin |
 | **14** | S4-04 UAT, S4-06 | S4-05 user guide | Bug fix, aset S4-07 | Bug fix | S4-02, S4-03 fix | Bug fix | S4-01…S4-05, S4-07 |
