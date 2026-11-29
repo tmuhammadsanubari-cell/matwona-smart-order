@@ -17,7 +17,7 @@ Implementasi ada di [PR #125](https://github.com/tmuhammadsanubari-cell/matwona-
 | In Progress | S4-07 | [Aset visual FE1](design/POSTER-VIDEO-ASSETS.md) sudah diserahkan; QA menyusun poster/video dan merekam produk. |
 | Backlog | R-03 | Exhibition menunggu materi final dan kesiapan booth/demo seluruh tim. |
 
-Pada commit `e37fecb`, 219 tes web, 198 tes API, typecheck, lint, build, dan tiga pemeriksaan CI PR lulus. Reviewer PR: `@rzkisptraa`. Pengujian transaksi lengkap di staging belum dilakukan.
+Pada commit `e37fecb`, 219 tes web, 198 tes API, typecheck, lint, build, dan tiga pemeriksaan CI PR lulus. Reviewer PR: `@rzkisptraa` dan QA `@valtheen` (Muhammad Naufal). Pengujian transaksi lengkap di staging belum dilakukan.
 
 ---
 
