@@ -7,6 +7,7 @@ import { createOrderSchema, ErrorCode, formatRupiah } from 'shared';
 import type { PaymentMethod, PublicMenu, PublicMenuItem } from 'shared';
 import { Button, buttonClassName, Card, cx, EmptyState, Input } from '@/components/ui';
 import { ApiClientError } from '@/lib/api';
+import { useOrderPricePreview } from '@/lib/order-price-preview';
 import { placeOrder } from '@/lib/place-order';
 import { rememberOrder } from '@/lib/placed-orders';
 import { uuidV4 } from '@/lib/uuid';
@@ -99,6 +100,9 @@ export function CheckoutView({ token, outletSlug, tableLabel, menu }: CheckoutVi
     [menu.categories],
   );
   const summary = summarizeCart(ready ? lines : [], menuItems);
+  const preview = useOrderPricePreview(menu.outlet.id, token, ready ? lines : [], ready && summary.unavailable.length === 0);
+  const discount = preview?.discountAmount ?? 0;
+  const total = preview?.totalAmount ?? summary.total;
   const menuHref = `/m/${outletSlug}/t/${encodeURIComponent(token)}`;
 
   useEffect(() => {
@@ -151,6 +155,9 @@ export function CheckoutView({ token, outletSlug, tableLabel, menu }: CheckoutVi
         customerPhone: parsed.data.customerPhone,
         paymentMethod: selectedMethod,
         lines: useCart.getState().lines,
+        recommendationSessionId: useCart.getState().lines.some((line) => line.fromRecommendation)
+          ? sessionStorage.getItem(`matwona-reco-session:${token}`) ?? undefined
+          : undefined,
       });
       rememberOrder({ code: order.orderCode, outlet: outletSlug, tableToken: token, createdAt: order.createdAt });
       useCart.getState().clear();
@@ -310,7 +317,7 @@ export function CheckoutView({ token, outletSlug, tableLabel, menu }: CheckoutVi
             <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 p-4 [&::-webkit-details-marker]:hidden">
               <span className="text-[15px] font-extrabold text-ink">Ringkasan pesanan · {summary.itemCount} item</span>
               <span className="flex items-center gap-1.5 font-extrabold whitespace-nowrap text-ink">
-                {formatRupiah(summary.total)}
+                {formatRupiah(total)}
                 <svg
                   aria-hidden="true"
                   width="18"
@@ -350,15 +357,15 @@ export function CheckoutView({ token, outletSlug, tableLabel, menu }: CheckoutVi
                   <dt className="text-muted">Subtotal</dt>
                   <dd className="font-bold">{formatRupiah(summary.subtotal)}</dd>
                 </div>
-                {summary.discount > 0 && (
+                {discount > 0 && (
                   <div className="flex justify-between">
                     <dt className="text-muted">Diskon promo</dt>
-                    <dd className="font-bold text-primary">−{formatRupiah(summary.discount)}</dd>
+                    <dd className="font-bold text-primary">−{formatRupiah(discount)}</dd>
                   </div>
                 )}
                 <div className="flex justify-between text-base">
                   <dt className="font-extrabold">Total</dt>
-                  <dd className="font-extrabold">{formatRupiah(summary.total)}</dd>
+                  <dd className="font-extrabold">{formatRupiah(total)}</dd>
                 </div>
               </dl>
             </div>
@@ -378,7 +385,7 @@ export function CheckoutView({ token, outletSlug, tableLabel, menu }: CheckoutVi
       <div className="fixed inset-x-0 bottom-0 z-20 border-t border-line bg-cream">
         <div className="mx-auto flex max-w-md flex-col items-center gap-2 px-4 pt-3 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
           <Button type="submit" form="checkout" size="lg" fullWidth loading={submitting} disabled={!ready || blocked}>
-            {submitting ? 'Mengirim pesanan…' : `Pesan Sekarang · ${formatRupiah(summary.total)}`}
+            {submitting ? 'Mengirim pesanan…' : `Pesan Sekarang · ${formatRupiah(total)}`}
           </Button>
           <p className="text-xs font-semibold text-muted">Harga dicek ulang saat pesanan dikirim</p>
         </div>

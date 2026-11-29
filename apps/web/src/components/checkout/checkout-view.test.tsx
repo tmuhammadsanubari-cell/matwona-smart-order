@@ -44,6 +44,20 @@ beforeEach(() => {
 });
 
 describe('Checkout (FR-004, FR-006)', () => {
+  it('shows the server promo preview before an order is submitted', async () => {
+    const outletId = '0192f0aa-1111-7000-8000-000000000001';
+    const menuItemId = '0192f0aa-1111-7000-8000-000000000002';
+    const pricedMenu: PublicMenu = {
+      outlet: { ...MENU.outlet, id: outletId },
+      categories: [{ id: 'tuna', name: 'Olahan Tuna', items: [item(menuItemId, 'Tuna Sambal Matah', 45000)] }],
+    };
+    saveCart([{ menuItemId, name: 'Tuna Sambal Matah', unitPrice: 45000, quantity: 2 }]);
+    fetchMock.mockResolvedValue({ subtotalAmount: 90000, discountAmount: 9000, totalAmount: 81000 });
+    render(<CheckoutView token={TOKEN} outletSlug="matwona" tableLabel="5" menu={pricedMenu} />);
+    expect(await screen.findByText('−Rp 9.000')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Pesan Sekarang · Rp 81.000' })).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledWith('/public/orders/preview', expect.objectContaining({ method: 'POST', tableToken: TOKEN }));
+  });
   it('keranjang kosong → ajakan kembali ke menu', async () => {
     renderCheckout();
     expect(await screen.findByText('Keranjangmu masih kosong')).toBeTruthy();

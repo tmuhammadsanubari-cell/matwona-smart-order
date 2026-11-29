@@ -6,6 +6,7 @@ import {
   idempotencyKeySchema,
   ORDER_HEADER,
   orderListQuerySchema,
+  orderPricePreviewSchema,
   updateOrderStatusSchema,
 } from 'shared';
 import type {
@@ -14,6 +15,8 @@ import type {
   CancelOrderInput,
   CreateOrderInput,
   OrderListQuery,
+  OrderPricePreviewDto,
+  OrderPricePreviewInput,
   PrintStationResult,
   PublicOrderDto,
   SplitPrintTicket,
@@ -53,6 +56,15 @@ export class PublicOrdersController {
       ip,
     });
     return { success: true, data: order };
+  }
+
+  @Post('preview')
+  async preview(
+    @Headers(ORDER_HEADER.TABLE_TOKEN) tableToken: string | undefined,
+    @Ip() ip: string,
+    @Body(new ZodValidationPipe(orderPricePreviewSchema)) body: OrderPricePreviewInput,
+  ): Promise<ApiSuccess<OrderPricePreviewDto>> {
+    return { success: true, data: await this.orders.preview(body, tableToken ?? '', ip) };
   }
 
   @Get(':code')

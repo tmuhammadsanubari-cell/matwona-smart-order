@@ -1,9 +1,9 @@
 import { Module } from '@nestjs/common';
-import { PromosController } from './promos.controller.js';
+import { PromosController, PublicPromosController } from './promos.controller.js';
 import { PromosService } from './promos.service.js';
 
 @Module({
-  controllers: [PromosController],
+  controllers: [PromosController, PublicPromosController],
   providers: [PromosService],
   exports: [PromosService],
 })

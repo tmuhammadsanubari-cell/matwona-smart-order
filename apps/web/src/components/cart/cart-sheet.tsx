@@ -4,13 +4,17 @@ import Link from 'next/link';
 import { formatRupiah } from 'shared';
 import type { PublicMenuItem } from 'shared';
 import { BottomSheet, Button, buttonClassName, Card, EmptyState, type PhotoTone } from '@/components/ui';
+import { useOrderPricePreview } from '@/lib/order-price-preview';
 import { summarizeCart, useCart } from '@/stores/cart';
 import { CartLineRow } from './cart-line-row';
+import { isUuid, RecommendationPanel } from '@/components/menu/recommendation-panel';
 
 export interface CartSheetProps {
   open: boolean;
   onClose: () => void;
   tableLabel: string;
+  outletId: string;
+  tableToken: string;
   /** Menu terbaru (id → item) untuk menandai item yang sudah habis. */
   menuItems: Map<string, PublicMenuItem>;
   /** Warna placeholder foto per item. */
@@ -28,20 +32,15 @@ function AlertIcon() {
 }
 
 /** Keranjang sebagai bottom sheet dengan total yang selalu terlihat (FR-003, PRD 4.9; isi mengikuti desain C3). */
-export function CartSheet({ open, onClose, tableLabel, menuItems, photoTones, checkoutHref }: CartSheetProps) {
+export function CartSheet({ open, onClose, tableLabel, outletId, tableToken, menuItems, photoTones, checkoutHref }: CartSheetProps) {
   const lines = useCart((s) => s.lines);
   const setQuantity = useCart((s) => s.setQuantity);
   const setNote = useCart((s) => s.setNote);
-  const add = useCart((s) => s.add);
   const summary = summarizeCart(lines, menuItems);
   const canCheckout = summary.itemCount > 0 && summary.unavailable.length === 0;
-
-  // Rekomendasi pelengkap / sering dibeli bersama (desain C3):
-  // Pilih item yang tersedia dan belum ada di keranjang (misal minuman/camilan).
-  const inCartIds = new Set(lines.map((l) => l.menuItemId));
-  const recommendations = Array.from(menuItems.values())
-    .filter((item) => item.isAvailable && !inCartIds.has(item.id))
-    .slice(0, 3);
+  const preview = useOrderPricePreview(outletId, tableToken, lines, open && canCheckout);
+  const discount = preview?.discountAmount ?? 0;
+  const total = preview?.totalAmount ?? summary.total;
 
   const footer =
     lines.length === 0 ? undefined : (
@@ -51,15 +50,15 @@ export function CartSheet({ open, onClose, tableLabel, menuItems, photoTones, ch
             <dt className="text-muted">Subtotal</dt>
             <dd className="font-bold text-ink">{formatRupiah(summary.subtotal)}</dd>
           </div>
-          {summary.discount > 0 && (
+          {discount > 0 && (
             <div className="flex justify-between">
               <dt className="text-muted">Diskon promo</dt>
-              <dd className="font-bold text-primary">−{formatRupiah(summary.discount)}</dd>
+              <dd className="font-bold text-primary">−{formatRupiah(discount)}</dd>
             </div>
           )}
           <div className="flex items-baseline justify-between border-t border-line pt-2">
             <dt className="text-base font-extrabold text-ink">Total</dt>
-            <dd className="text-2xl font-extrabold text-ink">{formatRupiah(summary.total)}</dd>
+            <dd className="text-2xl font-extrabold text-ink">{formatRupiah(total)}</dd>
           </div>
         </dl>
         {canCheckout ? (
@@ -115,40 +114,14 @@ export function CartSheet({ open, onClose, tableLabel, menuItems, photoTones, ch
             </ul>
           </Card>
 
-          {recommendations.length > 0 && (
-            <div className="flex flex-col gap-2 pt-2">
-              <div className="flex flex-col">
-                <span className="text-sm font-extrabold text-ink">Sering dibeli bersama</span>
-                <span className="text-xs font-semibold text-muted">Cocok dipadukan dengan pesananmu</span>
-              </div>
-              <div className="grid grid-cols-3 gap-2">
-                {recommendations.map((rec) => (
-                  <div
-                    key={`rec-${rec.id}`}
-                    className="flex flex-col justify-between rounded-control border border-line bg-surface p-2 shadow-2xs"
-                  >
-                    <div className="flex h-12 w-full items-center justify-center rounded-lg bg-photo-drink text-photo-drink-ink">
-                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
-                        <circle cx="12" cy="13" r="7" />
-                        <path d="M5 13h14" />
-                      </svg>
-                    </div>
-                    <div className="mt-1.5 flex flex-col gap-0.5">
-                      <span className="text-[11px] font-extrabold leading-tight text-ink line-clamp-1">{rec.name}</span>
-                      <span className="text-[11px] font-extrabold text-primary">{formatRupiah(rec.price)}</span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => add({ menuItemId: rec.id, name: rec.name, unitPrice: rec.price }, 1)}
-                      className="mt-2 inline-flex h-8 items-center justify-center rounded-lg border border-primary bg-surface text-xs font-extrabold text-primary transition hover:bg-primary hover:text-white"
-                    >
-                      + Tambah
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
+          {isUuid(outletId) && <RecommendationPanel
+            outletId={outletId}
+            tableToken={tableToken}
+            currentItemIds={lines.map((line) => line.menuItemId)}
+            menuItems={menuItems}
+            source="CART_ASSOCIATION"
+            enabled={open}
+          />}
         </div>
       )}
     </BottomSheet>

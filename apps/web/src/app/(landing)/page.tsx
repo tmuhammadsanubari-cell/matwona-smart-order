@@ -1,9 +1,56 @@
 import Link from 'next/link';
 import Image from 'next/image';
+import type { Metadata } from 'next';
 import { Reveal } from '@/components/landing/reveal';
 import { WhatsappButton } from '@/components/landing/whatsapp-button';
 import { LandingMenu } from '@/components/menu/landing-menu';
+import { ActivePromos } from '@/components/menu/active-promos';
 import { Logo } from '@/components/ui';
+
+export const revalidate = 300;
+
+const siteUrl = process.env.NEXT_PUBLIC_SITE_URL?.trim();
+const description =
+  'Matwona Bandung menyajikan olahan tuna segar, ayam kampung, dan minuman. Lihat menu, jam buka, lokasi, serta hubungi outlet lewat WhatsApp.';
+
+export const metadata: Metadata = {
+  title: 'Matwona Bandung | Tuna dan Ayam Kampung',
+  description,
+  alternates: siteUrl ? { canonical: siteUrl } : undefined,
+  openGraph: {
+    title: 'Matwona Bandung | Tuna dan Ayam Kampung',
+    description,
+    type: 'website',
+    locale: 'id_ID',
+    siteName: 'Matwona',
+    ...(siteUrl ? { url: siteUrl, images: [{ url: new URL('/menu/tuna-matah-reguler.png', siteUrl).toString(), alt: 'Menu olahan tuna Matwona' }] } : {}),
+  },
+};
+
+const restaurant = {
+  '@context': 'https://schema.org',
+  '@type': 'Restaurant',
+  name: 'Matwona',
+  description,
+  image: siteUrl ? new URL('/menu/tuna-matah-reguler.png', siteUrl).toString() : undefined,
+  url: siteUrl || undefined,
+  telephone: '+62 851-3983-9347',
+  servesCuisine: ['Olahan tuna', 'Ayam kampung'],
+  address: {
+    '@type': 'PostalAddress',
+    streetAddress: 'Jl. Palasari No. 22, Malabar, Kec. Lengkong',
+    addressLocality: 'Bandung',
+    addressRegion: 'Jawa Barat',
+    postalCode: '40262',
+    addressCountry: 'ID',
+  },
+  openingHoursSpecification: {
+    '@type': 'OpeningHoursSpecification',
+    dayOfWeek: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'],
+    opens: '11:00',
+    closes: '21:00',
+  },
+};
 
 export default function LandingPage() {
   return (
@@ -13,6 +60,7 @@ export default function LandingPage() {
       data-page-kind="place"
       className="min-h-screen bg-[#FFFFCA] text-[#1F2A24] antialiased selection:bg-[#106F4D] selection:text-[#FFFFCA]"
     >
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(restaurant).replace(/</g, '\\u003c') }} />
       {/* Sticky Editorial Header */}
       <header className="sticky top-0 z-40 border-b border-[#106F4D]/15 bg-[#FFFFCA]/95 backdrop-blur-md">
         <div className="mx-auto flex h-18 max-w-6xl items-center justify-between gap-6 px-4 sm:px-6">
@@ -168,6 +216,7 @@ export default function LandingPage() {
       </section>
 
       <LandingMenu />
+      <ActivePromos slug="matwona" />
 
       {/* Screen 3: Kunjungi Outlet & Jam Buka (Mengalir Mulus Tanpa Border Potong) */}
       <section

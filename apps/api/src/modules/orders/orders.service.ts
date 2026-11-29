@@ -1,7 +1,8 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { ErrorCode } from 'shared';
-import type { CreateOrderInput, PublicOrderDto } from 'shared';
+import type { CreateOrderInput, OrderPricePreviewDto, OrderPricePreviewInput, PublicOrderDto } from 'shared';
 import { AppException } from '../../common/app.exception.js';
+import { wibDateOnly } from '../../common/wib-date.js';
 import type { Prisma } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { RateLimitService } from '../../redis/rate-limit.service.js';
@@ -117,6 +118,43 @@ export class OrdersService {
     return toPublicOrderDto(order);
   }
 
+  /** Same server pricing rules as order creation, without reserving stock or consuming promo quota. */
+  async preview(input: OrderPricePreviewInput, tableToken: string, ip: string): Promise<OrderPricePreviewDto> {
+    const { table, outlet } = await this.tables.resolveToken(tableToken);
+    const withinLimit = await Promise.all([
+      this.rateLimit.hit(`rl:preview:table:${table.id}`, 60, 60),
+      this.rateLimit.hit(`rl:preview:ip:${ip}`, 60, 60),
+    ]);
+    if (withinLimit.includes(false)) throw new AppException(ErrorCode.RATE_LIMITED, 'Terlalu banyak permintaan harga. Coba lagi sebentar.');
+    const ids = [...new Set(input.items.map((item) => item.menuItemId))];
+    const now = new Date();
+    const today = wibDateOnly(now);
+    const [menuItems, promos] = await Promise.all([
+      this.prisma.menuItem.findMany({ where: { id: { in: ids }, outletId: outlet.id } }),
+      this.prisma.promo.findMany({
+        where: { outletId: outlet.id, isActive: true, startsOn: { lte: today }, endsOn: { gte: today } },
+        include: { items: true },
+      }),
+    ]);
+    const activePromos = promos.map((promo) => ({
+      id: promo.id,
+      title: promo.title,
+      discountType: promo.discountType,
+      discountValue: promo.discountValue,
+      minPurchase: promo.minPurchase,
+      activeDays: promo.activeDays,
+      maxQuantity: promo.maxQuantity,
+      usedQuantity: promo.usedQuantity,
+      applicableMenuItemIds: promo.items.map((item) => item.menuItemId),
+    }));
+    const priced = priceOrder(input.items, menuItems, activePromos, now);
+    return {
+      subtotalAmount: priced.subtotalAmount,
+      discountAmount: priced.discountAmount,
+      totalAmount: priced.totalAmount,
+    };
+  }
+
   private async insertOrder(
     tx: Prisma.TransactionClient,
     input: CreateOrderInput,
@@ -138,8 +176,8 @@ export class OrdersService {
           where: {
             outletId: ref.outletId,
             isActive: true,
-            startsOn: { lte: now },
-            endsOn: { gte: now },
+            startsOn: { lte: wibDateOnly(now) },
+            endsOn: { gte: wibDateOnly(now) },
           },
           include: { items: true },
         })

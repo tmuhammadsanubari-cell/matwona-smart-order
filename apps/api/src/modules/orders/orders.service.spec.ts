@@ -80,6 +80,10 @@ function setup() {
   };
   const prisma = {
     order: { findUnique: vi.fn().mockResolvedValue(null) },
+    menuItem: { findMany: vi.fn().mockResolvedValue([
+      { id: TUNA, name: 'Tuna Sambal Matah', price: 45000, stock: 10, isAvailable: true, isArchived: false },
+    ]) },
+    promo: { findMany: vi.fn().mockResolvedValue([]) },
     $transaction: vi.fn(async (fn: (t: typeof tx) => unknown) => fn(tx)),
   };
   const tables = { resolveToken: vi.fn().mockResolvedValue({ table: TABLE, outlet: OUTLET }) };
@@ -95,6 +99,25 @@ function setup() {
   );
   return { tx, prisma, tables, menu, rateLimit, realtime, service };
 }
+
+describe('OrdersService.preview (FR-020)', () => {
+  it('uses server menu prices and promos without creating an order or consuming stock', async () => {
+    const { service, prisma, tx, tables, rateLimit } = setup();
+    prisma.promo.findMany.mockResolvedValue([{
+      id: 'promo-1', title: 'Diskon tuna', discountType: 'PERCENT', discountValue: 10,
+      minPurchase: 0, activeDays: [], maxQuantity: null, usedQuantity: 0,
+      items: [{ menuItemId: TUNA }],
+    }]);
+    const result = await service.preview({ items: [{ menuItemId: TUNA, quantity: 2, fromRecommendation: false }] }, CTX.tableToken, CTX.ip);
+    expect(result).toEqual({ subtotalAmount: 90000, discountAmount: 9000, totalAmount: 81000 });
+    expect(tables.resolveToken).toHaveBeenCalledWith(CTX.tableToken);
+    expect(rateLimit.hit).toHaveBeenCalledWith(`rl:preview:table:${TABLE.id}`, 60, 60);
+    expect(prisma.menuItem.findMany).toHaveBeenCalledWith({ where: { id: { in: [TUNA] }, outletId: OUTLET.id } });
+    expect(tx.order.create).not.toHaveBeenCalled();
+    expect(tx.menuItem.update).not.toHaveBeenCalled();
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+});
 
 async function expectAppError(promise: Promise<unknown>, code: ErrorCode) {
   const error = await promise.catch((e: unknown) => e);

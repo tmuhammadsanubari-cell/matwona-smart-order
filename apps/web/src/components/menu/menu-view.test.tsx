@@ -34,6 +34,27 @@ beforeEach(() => {
 });
 
 describe('MenuView (FR-001, FR-002)', () => {
+  it('FR-027: grouped variants keep sold-out choices disabled and category sheet navigates', async () => {
+    const variantMenu: PublicMenu = {
+      ...MENU,
+      categories: [{
+        id: 'tuna', name: 'Olahan Tuna', items: [
+          { ...item('v1', 'Tuna Jumbo Matah', 29000), variantGroup: 'Tuna Jumbo', variantLabel: 'Sambal Matah', spiceLevel: 'Pedas level 2' },
+          { ...item('v2', 'Tuna Jumbo Lada', 29000, false), variantGroup: 'Tuna Jumbo', variantLabel: 'Lada Garam', spiceLevel: 'Tidak pedas' },
+        ],
+      }, MENU.categories[1]!],
+    };
+    render(<MenuView token={TOKEN} tableLabel="5" menu={variantMenu} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Pilih varian Tuna Jumbo' }));
+    expect(screen.getByText('Sambal Matah (Pedas level 2)')).toBeTruthy();
+    expect((screen.getByRole('radio', { name: /Lada Garam/ }) as HTMLInputElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: /Tambah ke Keranjang/ }));
+    expect(useCart.getState().lines).toMatchObject([{ menuItemId: 'v1', quantity: 1 }]);
+    fireEvent.click(screen.getByRole('button', { name: 'Buka daftar kategori menu' }));
+    expect(screen.getByRole('dialog', { name: 'Pilih Kategori Menu' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Minuman.*1 menu/ }));
+    expect(tabs()[1]!.getAttribute('aria-current')).toBe('true');
+  });
   it('header menampilkan logo dan "Meja <nomor>"', () => {
     renderMenu();
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Meja 5');

@@ -1,6 +1,7 @@
 import { ErrorCode } from 'shared';
 import type { CreateOrderInput } from 'shared';
 import { AppException } from '../../common/app.exception.js';
+import { wibDayOfWeek } from '../../common/wib-date.js';
 import type { MenuItem } from '../../generated/prisma/client.js';
 
 type PricedMenuItem = Pick<MenuItem, 'id' | 'name' | 'price' | 'stock' | 'isAvailable' | 'isArchived'>;
@@ -102,7 +103,7 @@ export function priceOrder(
 
   // Filter promo yang aktif hari ini, memenuhi syarat minimal belanja, dan kuota masih cukup
   // 1 = Senin ... 7 = Minggu
-  const dayOfWeek = currentDate.getDay() === 0 ? 7 : currentDate.getDay();
+  const dayOfWeek = wibDayOfWeek(currentDate);
   const remainingQuota = new Map<string, number>();
   const eligiblePromos = activePromos.filter((p) => {
     const dayMatches = p.activeDays.length === 0 || p.activeDays.includes(dayOfWeek);
