@@ -5,6 +5,20 @@ Kolom **Peran** mengikuti Lampiran C PRD: PM, SA (System Analyst), FE1 (UI/UX + 
 
 Prioritas: 🔴 Must · 🟡 Should · 🟢 Could
 
+## Progres FE1 — 29 November 2026
+
+Implementasi ada di [PR #125](https://github.com/tmuhammadsanubari-cell/matwona-smart-order/pull/125) pada branch `feat/fajri-fe1-backlog`. Status rinci dan penanggung jawab ada di [GitHub Project](https://github.com/users/muhfajri24/projects/3). Checkbox task di bawah tetap terbuka sampai review, QA, dan Definition of Done selesai.
+
+| Status | Task | Bukti dan langkah berikutnya |
+| --- | --- | --- |
+| Review | S2-03, S3-04, S3-12 | Implementasi QRIS gagal/pilih ulang metode, UI dan event rekomendasi, serta verifikasi varian pada 360 px; menunggu review Rizki dan QA staging. |
+| Review | FE1-01 `payment.updated`, FE1-02 diskon keranjang/checkout | Alur realtime teruji; pratinjau harga dari server teruji. Menunggu review Rizki dan QA transaksi di staging. |
+| In Progress | S2-06 | ISR 5 menit, menu dan promo publik, metadata dan schema Restaurant. Lighthouse build produksi lokal profil mobile: Performance 87, Accessibility 100, SEO 100. Menunggu URL produksi untuk verifikasi canonical/Open Graph dan QA staging; LCP lokal 3,9 detik masih di atas target NFR-001. |
+| In Progress | S4-07 | [Aset visual FE1](design/POSTER-VIDEO-ASSETS.md) sudah diserahkan; QA menyusun poster/video dan merekam produk. |
+| Backlog | R-03 | Exhibition menunggu materi final dan kesiapan booth/demo seluruh tim. |
+
+Pada commit `e37fecb`, 219 tes web, 198 tes API, typecheck, lint, build, dan tiga pemeriksaan CI PR lulus. Reviewer PR: `@rzkisptraa`. Pengujian transaksi lengkap di staging belum dilakukan.
+
 ---
 
 ## Sprint 0 — Fondasi (Minggu 7)
