@@ -74,6 +74,95 @@ describe('PosSyncService', () => {
     });
   });
 
+  describe('previewProducts', () => {
+    const current = {
+      id: 'i1',
+      name: 'Xtra Nasi',
+      price: 6000,
+      stock: null,
+      isAvailable: true,
+      sku: 'TB-NSP',
+      olseraProductId: null,
+      category: { name: 'Alacarte' },
+    };
+
+    it('menjelaskan field yang berubah (nama, stok, status); kategori lokal dipertahankan', async () => {
+      mockPrisma.menuItem.findMany.mockResolvedValue([current]);
+      mockAdapter.pullProducts.mockResolvedValue({
+        items: [
+          { externalId: 'OLS-006', sku: 'TB-NSP', name: 'Nasi Putih', categoryName: 'Tambahan', price: 6000, stock: 5, isActive: false },
+        ],
+        errors: [],
+      });
+
+      const res = await service.previewProducts(outletId, Buffer.from('x'));
+
+      expect(res.summary.changedCount).toBe(1);
+      expect(res.diff[0]?.changes).toEqual([
+        { field: 'name', from: 'Xtra Nasi', to: 'Nasi Putih' },
+        { field: 'stock', from: null, to: 5 },
+        { field: 'availability', from: true, to: false },
+      ]);
+      expect(res.diff[0]?.categoryName).toBe('Alacarte');
+    });
+
+    it('field yang tidak ada di file tidak dihitung berubah', async () => {
+      mockPrisma.menuItem.findMany.mockResolvedValue([{ ...current, stock: 3, isAvailable: false }]);
+      mockAdapter.pullProducts.mockResolvedValue({
+        items: [{ externalId: 'TB-NSP', sku: 'TB-NSP', name: 'Xtra Nasi', price: 6000 }],
+        errors: [],
+        warnings: ['peringatan'],
+      });
+
+      const res = await service.previewProducts(outletId, Buffer.from('x'));
+
+      expect(res.summary.unchangedCount).toBe(1);
+      expect(res.warnings).toEqual(['peringatan']);
+    });
+  });
+
+  describe('applyProducts', () => {
+    const preview = (items: unknown[]) =>
+      mockPrisma.posSyncLog.findFirst.mockResolvedValue({
+        id: 'log-1',
+        status: SyncStatus.PREVIEW,
+        failedCount: 0,
+        previewPayload: { items },
+      });
+    const existing = { id: 'i1', stock: 7, isAvailable: false, sku: 'TB-NSP', olseraProductId: 'OLS-006' };
+
+    it('menu lama tetap di kategori lokal dan tidak ada kategori kosong baru', async () => {
+      preview([{ externalId: 'OLS-006', name: 'Nasi Putih', categoryName: 'Tambahan', price: 6000 }]);
+      mockPrisma.menuItem.findFirst.mockResolvedValue(existing);
+
+      await service.applyProducts(outletId, 'log-1', userId);
+
+      expect(mockPrisma.menuItem.update.mock.calls[0][0].data).not.toHaveProperty('categoryId');
+      expect(mockPrisma.category.create).not.toHaveBeenCalled();
+    });
+
+    it('menu baru memakai kategori dari file', async () => {
+      preview([{ externalId: 'OLS-100', name: 'Menu Baru', categoryName: 'Bakmie', price: 30000 }]);
+      mockPrisma.menuItem.findFirst.mockResolvedValue(null);
+      mockPrisma.category.create.mockResolvedValue({ id: 'cat-new', name: 'Bakmie' });
+
+      await service.applyProducts(outletId, 'log-1', userId);
+
+      expect(mockPrisma.menuItem.create.mock.calls[0][0].data.categoryId).toBe('cat-new');
+    });
+
+    it('tanpa stok & status di file → nilai lama dipertahankan', async () => {
+      preview([{ externalId: 'OLS-006', name: 'Nasi Putih', price: 6000 }]);
+      mockPrisma.menuItem.findFirst.mockResolvedValue(existing);
+
+      await service.applyProducts(outletId, 'log-1', userId);
+
+      const data = mockPrisma.menuItem.update.mock.calls[0][0].data;
+      expect(data.stock).toBe(7);
+      expect(data.isAvailable).toBe(false);
+    });
+  });
+
   describe('importTransactions', () => {
     it('imports new orders from adapter and skips duplicates', async () => {
       const csvBuffer = Buffer.from('dummy');

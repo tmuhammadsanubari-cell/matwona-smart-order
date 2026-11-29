@@ -3,11 +3,15 @@
 import { useId, useState, type ReactNode } from 'react';
 import {
   formatRupiah,
+  isOlseraSalesReport,
+  isSoldQtyHeader,
+  POS_EXPORT_COLUMNS,
   POS_PRODUCT_FIELDS,
   POS_PRODUCT_FIELD_LABEL,
   POS_REQUIRED_PRODUCT_FIELDS,
   posColumnMappingSchema,
   type PosProductField,
+  type PosSyncChange,
   type PosSyncDiffRow,
   type PosSyncPreviewDto,
   type PosSyncStatus,
@@ -27,9 +31,6 @@ const TABS: Array<{ id: SyncTab; label: string }> = [
   { id: 'history', label: 'Riwayat Sinkron' },
 ];
 
-/** Kolom CSV ekspor transaksi (OlseraCsvAdapter.pushTransactions). */
-const EXPORT_COLUMNS = ['kode_pesanan', 'tanggal', 'meja', 'item', 'qty', 'harga', 'diskon', 'total', 'metode_bayar'];
-
 const errorMessage = (error: unknown, fallback: string) => (error instanceof ApiClientError ? error.message : fallback);
 
 const REQUIRED = new Set<PosProductField>(POS_REQUIRED_PRODUCT_FIELDS);
@@ -41,11 +42,9 @@ export function OlseraSyncView() {
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex flex-col gap-2">
-        <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-2xl font-extrabold text-primary sm:text-3xl">Sinkronisasi Olsera</h1>
-          <Badge tone="success">Mode: Impor CSV</Badge>
-        </div>
+      {/* Judul halaman sudah ditampilkan AdminShell. */}
+      <div className="flex flex-col items-start gap-2">
+        <Badge tone="success">Mode: Impor CSV</Badge>
         <p className="text-xs font-semibold text-muted">Integrasi API Olsera menyusul saat akses kredensial tersedia.</p>
       </div>
 
@@ -142,7 +141,9 @@ function ImportPanel() {
       return;
     }
     setFile(picked);
-    setRows(buildMappingRows(headers, savedMapping.data ?? {}));
+    const initial = buildMappingRows(headers, savedMapping.data ?? {});
+    // Di laporan penjualan, "sold qty" adalah jumlah terjual, bukan stok.
+    setRows(isOlseraSalesReport(headers) ? initial.map((row) => (isSoldQtyHeader(row.header) ? { ...row, field: '' } : row)) : initial);
   };
 
   const changeField = (header: string, field: PosProductField | '') => {
@@ -292,6 +293,17 @@ const DIFF_LABEL: Record<PosSyncDiffRow['status'], { label: string; tone: BadgeT
   unchanged: { label: 'Tetap', tone: 'neutral' },
 };
 
+function describeChange(change: Exclude<PosSyncChange, { field: 'price' }>): string {
+  switch (change.field) {
+    case 'name':
+      return `Nama: ${change.from} → ${change.to}`;
+    case 'stock':
+      return `Stok: ${change.from ?? 'tanpa batas'} → ${change.to ?? 'tanpa batas'}`;
+    case 'availability':
+      return `Status: ${change.from ? 'Tersedia' : 'Habis'} → ${change.to ? 'Tersedia' : 'Habis'}`;
+  }
+}
+
 function StatTile({ label, value, className }: { label: string; value: number; className: string }) {
   return (
     <div className={cx('flex flex-col rounded-card p-4', className)}>
@@ -318,6 +330,12 @@ function PreviewSection({
   return (
     <section className="flex flex-col gap-4 border-t border-line pt-6" aria-labelledby="sync-step-preview">
       <SectionLabel id="sync-step-preview">3 · Pratinjau Perubahan</SectionLabel>
+
+      {result.warnings?.map((warning) => (
+        <p key={warning} role="alert" className="rounded-control bg-warning-soft p-3 text-sm font-semibold text-warning">
+          {warning}
+        </p>
+      ))}
 
       <dl aria-label="Ringkasan pratinjau" className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <StatTile label="Produk baru" value={summary.newCount} className="bg-success-soft text-primary-hover" />
@@ -355,7 +373,14 @@ function PreviewSection({
                 <tr key={`${row.sku ?? ''}-${row.name}`}>
                   <td className="p-3">
                     <span className="block font-bold text-ink">{row.name}</span>
-                    {row.categoryName && <span className="text-xs text-muted">{row.categoryName}</span>}
+                    {row.categoryName && <span className="block text-xs text-muted">{row.categoryName}</span>}
+                    {row.changes
+                      ?.filter((change) => change.field !== 'price') // harga sudah punya kolom sendiri
+                      .map((change) => (
+                        <span key={change.field} className="block text-xs font-semibold text-warning">
+                          {describeChange(change)}
+                        </span>
+                      ))}
                   </td>
                   <td className="p-3">
                     <Badge tone={DIFF_LABEL[row.status].tone}>{DIFF_LABEL[row.status].label}</Badge>
@@ -433,7 +458,7 @@ function ExportPanel() {
       <div className="flex flex-col gap-2">
         <span className="text-xs font-bold text-muted">Kolom di file CSV</span>
         <ul className="flex flex-wrap gap-2">
-          {EXPORT_COLUMNS.map((col) => (
+          {POS_EXPORT_COLUMNS.map((col) => (
             <li key={col} className="rounded-full bg-neutral-soft px-3 py-1 font-mono text-xs font-semibold text-neutral">
               {col}
             </li>
@@ -523,7 +548,7 @@ function HistoryPanel() {
                 <td className="p-3 font-bold text-ink">
                   {log.successCount} / {log.failedCount}
                 </td>
-                <td className="p-3 font-mono break-all text-muted">{log.fileName ?? '—'}</td>
+                <td className="min-w-56 p-3 font-mono break-all text-muted">{log.fileName ?? '—'}</td>
                 <td className="p-3 text-ink">{log.userName}</td>
               </tr>
             );

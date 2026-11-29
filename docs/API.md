@@ -172,9 +172,13 @@ Semua menerima `from`, `to`, `source=all|digital|olsera`.
 Catatan implementasi (S2-07, S2-10):
 - `GET /pos-sync/mapping?entity=PRODUCT|HISTORY_IMPORT` → `{ "<judul kolom CSV>": "<field>" }`. Bila belum pernah disimpan, server mengembalikan pemetaan default (alias umum seperti `nama produk`, `harga jual`).
 - `PUT /pos-sync/mapping` body `{ entity?: 'PRODUCT' | 'HISTORY_IMPORT', mapping }`, divalidasi `savePosMappingSchema` (`packages/shared/src/schemas/pos-sync.schema.ts`). Field tujuan: `externalId`, `sku`, `name`, `categoryName`, `price`, `stock`, `isActive`, atau `""` untuk kolom yang sengaja diabaikan. Judul kolom dicocokkan tanpa beda huruf besar/kecil. Body tidak valid → 400 `VALIDATION_ERROR`.
-- `POST /pos-sync/preview` (multipart): `file` (CSV) + `columnMapping` opsional (JSON string, format sama dengan `mapping`). Tanpa `columnMapping`, server memakai pemetaan tersimpan. Respons `PosSyncPreviewDto`: `logId`, `summary { newCount, changedCount, unchangedCount, errorCount }`, `diff[]`, `errors[{ row, reason }]`.
+- `POST /pos-sync/preview` (multipart): `file` (CSV) + `columnMapping` opsional (JSON string, format sama dengan `mapping`). Tanpa `columnMapping`, server memakai pemetaan tersimpan. Respons `PosSyncPreviewDto`: `logId`, `summary { newCount, changedCount, unchangedCount, errorCount }`, `diff[]` (baris `changed` punya `changes[{ field, from, to }]` dengan `field`: `name`, `price`, `stock`, `availability`), `errors[{ row, reason }]`, `warnings[]`.
+- Stok dan status yang kolomnya tidak ada di file tidak diubah saat diterapkan.
+- Kategori menu yang sudah ada tidak diubah (mengikuti buku menu di Smart Order). Kategori dari file hanya dipakai untuk menu baru.
+- Laporan "Penjualan berdasarkan SKU" (ada kolom `sold qty` dan `subtotal sales amount`): harga = subtotal ÷ terjual (baris tidak bulat atau nol menjadi error), stok dan status tidak diubah, respons menyertakan peringatan.
 - `POST /pos-sync/apply` body `{ logId }` dari hasil pratinjau.
-- `GET /pos-sync/export-transactions?from=<ISO>&to=<ISO>` → file CSV (`Content-Disposition`). Web mengirim batas hari WIB, mis. `2026-11-01T00:00:00+07:00` s.d. `2026-11-24T23:59:59.999+07:00`.
+- `GET /pos-sync/export-transactions?from=<ISO>&to=<ISO>` → file CSV (`Content-Disposition`). Web mengirim batas hari WIB, mis. `2026-11-01T00:00:00+07:00` s.d. `2026-11-24T23:59:59.999+07:00`. Kolom: `kode_pesanan, tanggal, meja, item, sku, qty, harga, diskon, total, metode_bayar, status_bayar`; `tanggal` = waktu lunas dalam WIB. `Content-Disposition` diekspos lewat CORS.
+- `POST /pos-sync/transactions/import`: waktu tanpa zona (`YYYY-MM-DD HH:mm[:ss]`) dibaca sebagai WIB.
 
 ## Rekomendasi admin (FR-019, FR-022)
 | Status | Method | Endpoint | Auth |

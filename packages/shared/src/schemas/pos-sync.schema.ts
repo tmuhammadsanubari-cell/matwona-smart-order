@@ -38,6 +38,38 @@ export const savePosMappingSchema = z.object({
 });
 export type SavePosMappingInput = z.infer<typeof savePosMappingSchema>;
 
+/** Kolom CSV ekspor transaksi (PRD 2.2.10). */
+export const POS_EXPORT_COLUMNS = [
+  'kode_pesanan',
+  'tanggal',
+  'meja',
+  'item',
+  'sku',
+  'qty',
+  'harga',
+  'diskon',
+  'total',
+  'metode_bayar',
+  'status_bayar',
+] as const;
+
+const normalizeHeader =(header: string) => header.trim().toLowerCase().replace(/_/g, ' ');
+
+/** Column of the sales report that holds the quantity sold (never a stock level). */
+export const isSoldQtyHeader = (header: string) => normalizeHeader(header) === 'sold qty';
+
+/** Olsera "Penjualan berdasarkan SKU" report: totals per product, not a product master export. */
+export function isOlseraSalesReport(headers: readonly string[]): boolean {
+  const normalized = headers.map(normalizeHeader);
+  return normalized.includes('sold qty') && normalized.includes('subtotal sales amount');
+}
+
+export type PosSyncChange =
+  | { field: 'name'; from: string; to: string }
+  | { field: 'price'; from: number; to: number }
+  | { field: 'stock'; from: number | null; to: number | null }
+  | { field: 'availability'; from: boolean; to: boolean };
+
 /** Satu baris pratinjau impor produk. */
 export interface PosSyncDiffRow {
   name: string;
@@ -46,6 +78,8 @@ export interface PosSyncDiffRow {
   status: 'new' | 'changed' | 'unchanged';
   oldPrice?: number;
   newPrice: number;
+  /** Field yang akan berubah bila diterapkan (hanya untuk status "changed"). */
+  changes?: PosSyncChange[];
 }
 
 export interface PosSyncRowError {
@@ -60,6 +94,8 @@ export interface PosSyncPreviewDto {
   summary: { newCount: number; changedCount: number; unchangedCount: number; errorCount: number };
   diff: PosSyncDiffRow[];
   errors: PosSyncRowError[];
+  /** Peringatan tingkat file, mis. file ternyata laporan penjualan. */
+  warnings?: string[];
 }
 
 export type PosSyncStatus = 'PREVIEW' | 'SUCCESS' | 'PARTIAL' | 'FAILED';

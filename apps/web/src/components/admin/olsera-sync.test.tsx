@@ -223,6 +223,51 @@ describe('Admin sinkronisasi Olsera (FR-013, FR-014, S2-10)', () => {
     expect(within(row).getByText(/24 Nov 2026.*09\.30 WIB/)).toBeTruthy();
   });
 
+  it('judul halaman hanya tampil sekali', async () => {
+    renderPage();
+    await screen.findByText('Pilih file export produk Olsera (.csv)');
+    expect(screen.getAllByRole('heading', { name: 'Sinkronisasi Olsera' })).toHaveLength(1);
+  });
+
+  it('laporan penjualan: "sold qty" tidak dipakai sebagai stok, walau tersimpan di pemetaan', async () => {
+    handler = (path) =>
+      path === '/pos-sync/mapping?entity=PRODUCT'
+        ? { product: 'name', 'subtotal sales amount': 'price', 'sold qty': 'stock' }
+        : undefined;
+    renderPage();
+    await uploadCsv('product,sold qty,subtotal sales amount\nBakmie,3.0,105000.0\n', 'penjualan.csv');
+    expect((await screen.findByLabelText<HTMLSelectElement>('Field untuk kolom sold qty')).value).toBe('');
+    expect(select('subtotal sales amount').value).toBe('price');
+  });
+
+  it('pratinjau menampilkan peringatan file dan perubahan selain harga', async () => {
+    handler = (path) =>
+      path === '/pos-sync/preview'
+        ? {
+            ...PREVIEW,
+            warnings: ['File ini laporan penjualan Olsera.'],
+            diff: [
+              {
+                name: 'Nasi Putih',
+                status: 'changed',
+                oldPrice: 6000,
+                newPrice: 6000,
+                changes: [
+                  { field: 'name', from: 'Xtra Nasi', to: 'Nasi Putih' },
+                  { field: 'stock', from: null, to: 5 },
+                ],
+              },
+            ],
+          }
+        : undefined;
+    renderPage();
+    await uploadCsv();
+    fireEvent.click(await screen.findByRole('button', { name: 'Lihat Pratinjau' }));
+    expect(await screen.findByText('File ini laporan penjualan Olsera.')).toBeTruthy();
+    expect(screen.getByText('Nama: Xtra Nasi → Nasi Putih')).toBeTruthy();
+    expect(screen.getByText('Stok: tanpa batas → 5')).toBeTruthy();
+  });
+
   it('riwayat kosong → keadaan kosong', async () => {
     handler = (path) => (path === '/pos-sync/history' ? [] : undefined);
     renderPage();
