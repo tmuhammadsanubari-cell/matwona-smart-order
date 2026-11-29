@@ -13,7 +13,8 @@ export function configureApp(app: INestApplication) {
   app.setGlobalPrefix('api', { exclude: ['health'] });
   app.use(helmet());
   app.use(cookieParser());
-  app.enableCors({ origin: corsOrigin, credentials: true });
+  // Content-Disposition is exposed so staff downloads keep the server's file name (matches the sync history).
+  app.enableCors({ origin: corsOrigin, credentials: true, exposedHeaders: ['Content-Disposition'] });
   app.useGlobalFilters(new AllExceptionsFilter());
   return app;
 }

@@ -414,6 +414,8 @@ Matwona adalah rumah makan dengan konsep *small, lively food house* dan open kit
 
 **Aturan source of truth:** Olsera adalah sumber kebenaran untuk master data (nama, harga, stok); Smart Order adalah sumber kebenaran untuk pesanan digital. Impor menimpa field master; item yang tidak ada di file tidak dihapus, melainkan ditandai untuk ditinjau.
 
+**Kategori (keputusan 29 November 2026):** untuk sementara kategori menu yang sudah ada mengikuti pengaturan di Smart Order (merujuk buku menu Matwona) dan tidak ditimpa impor. Kategori dari file hanya dipakai untuk menu baru.
+
 **User Stories:**
 - Sebagai owner, saya ingin menu dan harga di menu digital sama dengan di Olsera, agar tidak ada selisih harga.
 - Sebagai owner, saya ingin transaksi dari menu digital bisa masuk ke pencatatan Olsera, agar laporan penjualan saya tetap di satu tempat.

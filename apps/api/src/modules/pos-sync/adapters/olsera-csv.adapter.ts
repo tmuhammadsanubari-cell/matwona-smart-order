@@ -1,5 +1,7 @@
 import { parse } from 'csv-parse/sync';
 import { stringify } from 'csv-stringify/sync';
+import { isOlseraSalesReport, POS_EXPORT_COLUMNS as EXPORT_COLUMNS } from 'shared';
+import { WIB_OFFSET_MS, wibDate } from '../../../common/wib.js';
 import type {
   ExternalProduct,
   ExternalTransaction,
@@ -33,7 +35,6 @@ export const DEFAULT_PRODUCT_MAPPING: Record<string, string> = {
   stok: 'stock',
   stock: 'stock',
   qty: 'stock',
-  'sold qty': 'stock',
   status: 'isActive',
   aktif: 'isActive',
 };
@@ -61,6 +62,34 @@ export function parseRupiah(value: unknown): number | null {
   const num = Number(cleaned);
   return Number.isFinite(num) && num >= 0 ? Math.round(num) : null;
 }
+
+export const SALES_REPORT_WARNING =
+  'File ini laporan penjualan Olsera, bukan export produk. Harga dihitung dari subtotal dibagi jumlah terjual, ' +
+  'sedangkan stok dan status menu tidak diubah. Periksa harga dan produk berstatus "Baru" sebelum menerapkan.';
+
+/** Unit price from a sales report row, or the reason it cannot be derived. */
+function salesReportPrice(record: Record<string, string>): { price: number } | { reason: string } {
+  const cells = new Map(Object.entries(record).map(([k, v]) => [k.trim().toLowerCase().replace(/_/g, ' '), v]));
+  const subtotal = parseRupiah(cells.get('subtotal sales amount'));
+  const soldQty = Number(cells.get('sold qty'));
+  if (subtotal === null || subtotal <= 0 || !(soldQty > 0)) {
+    return { reason: 'Harga satuan tidak bisa dihitung: subtotal atau jumlah terjual kosong/nol' };
+  }
+  const price = subtotal / soldQty;
+  if (!Number.isInteger(price)) {
+    return { reason: `Harga satuan tidak bulat (subtotal ${subtotal} dibagi ${soldQty} terjual)` };
+  }
+  return { price };
+}
+
+/** Timestamps without an offset in Olsera/Matwona CSV files are WIB local time. */
+function parseCsvDate(value: string): Date {
+  const local = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2})?)$/.exec(value.trim());
+  return new Date(local ? `${local[1]}T${local[2]}+07:00` : value);
+}
+
+/** `YYYY-MM-DD HH:mm:ss` in WIB. */
+const formatWib = (at: Date) => new Date(at.getTime() + WIB_OFFSET_MS).toISOString().slice(0, 19).replace('T', ' ');
 
 /**
  * Adapter sinkronisasi POS berbasis file CSV Olsera (ADR 0002, FR-013, FR-014).
@@ -97,6 +126,7 @@ export class OlseraCsvAdapter implements PosSyncAdapter {
     const items: ExternalProduct[] = [];
     const errors: RowError[] = [];
     const seenSkus = new Set<string>();
+    const salesReport = isOlseraSalesReport(Object.keys(records[0] ?? {}));
 
     for (const [idx, record] of records.entries()) {
       const rowNum = idx + 2; // baris 1 header
@@ -115,19 +145,17 @@ export class OlseraCsvAdapter implements PosSyncAdapter {
         continue;
       }
 
-      let price = parseRupiah(mapped.price);
-      if (price === null) {
-        // Fallback untuk laporan penjualan Olsera per SKU: hitung harga satuan dari subtotal / sold qty
-        const subtotal = parseRupiah(
-          record['subtotal sales amount'] ??
-            record['subtotal_sales_amount'] ??
-            record['total sales amount'] ??
-            record['total_sales_amount'],
-        );
-        const qty = Number(record['sold qty'] ?? record['sold_qty'] ?? record['qty'] ?? 1) || 1;
-        if (subtotal !== null && qty > 0) {
-          price = Math.round(subtotal / qty);
+      // A sales report only has totals, so the column mapped to "price" must not be used as is.
+      let price: number | null;
+      if (salesReport) {
+        const derived = salesReportPrice(record);
+        if ('reason' in derived) {
+          errors.push({ row: rowNum, reason: derived.reason });
+          continue;
         }
+        price = derived.price;
+      } else {
+        price = parseRupiah(mapped.price);
       }
       if (price === null) {
         errors.push({ row: rowNum, reason: 'Harga kosong atau tidak valid' });
@@ -145,20 +173,18 @@ export class OlseraCsvAdapter implements PosSyncAdapter {
 
       const externalId = (mapped.externalId ?? '').trim() || sku || name;
 
-      let stock: number | null = null;
-      if (mapped.stock !== undefined && String(mapped.stock).trim() !== '') {
-        const parsedStock = Number(String(mapped.stock).trim());
-        if (Number.isFinite(parsedStock)) {
-          stock = Math.max(0, Math.floor(parsedStock));
-        }
+      // `undefined` = the file says nothing, so the current value is kept; `null` = empty cell (unlimited stock).
+      let stock: number | null | undefined;
+      if (!salesReport && mapped.stock !== undefined) {
+        const raw = String(mapped.stock).trim();
+        const parsedStock = Number(raw);
+        stock = raw !== '' && Number.isFinite(parsedStock) ? Math.max(0, Math.floor(parsedStock)) : null;
       }
 
-      let isActive = true;
-      if (mapped.isActive !== undefined) {
+      let isActive: boolean | undefined;
+      if (!salesReport && mapped.isActive !== undefined) {
         const actStr = String(mapped.isActive).trim().toLowerCase();
-        if (actStr === 'nonaktif' || actStr === 'inactive' || actStr === 'false' || actStr === '0') {
-          isActive = false;
-        }
+        isActive = !['nonaktif', 'inactive', 'false', '0'].includes(actStr);
       }
 
       items.push({
@@ -172,7 +198,7 @@ export class OlseraCsvAdapter implements PosSyncAdapter {
       });
     }
 
-    return { items, errors };
+    return { items, errors, warnings: salesReport ? [SALES_REPORT_WARNING] : [] };
   }
 
   async pullTransactions(input: PullInput): Promise<PullResult<ExternalTransaction>> {
@@ -281,7 +307,7 @@ export class OlseraCsvAdapter implements PosSyncAdapter {
           lowerRecord['date'] ??
           lowerRecord['time'] ??
           lowerRecord['created_at'];
-        const occurredAt = dateStr ? new Date(dateStr) : new Date();
+        const occurredAt = dateStr ? parseCsvDate(dateStr) : new Date();
         tx = {
           externalRef: ref,
           occurredAt: isNaN(occurredAt.getTime()) ? new Date() : occurredAt,
@@ -324,23 +350,22 @@ export class OlseraCsvAdapter implements PosSyncAdapter {
     const rows = orders.flatMap((o) =>
       o.lines.map((l) => ({
         kode_pesanan: o.orderCode,
-        tanggal: o.paidAt.toISOString().slice(0, 19).replace('T', ' '),
+        tanggal: formatWib(o.paidAt),
         meja: o.tableLabel ?? 'Tanpa Meja',
         item: l.name,
+        sku: l.sku ?? '',
         qty: l.quantity,
         harga: l.unitPrice,
         diskon: l.discountAmount,
         total: l.lineTotal,
         metode_bayar: o.paymentMethod,
+        status_bayar: 'PAID', // only paid orders are exported
       })),
     );
 
-    const csvContent = stringify(rows, {
-      header: true,
-      columns: ['kode_pesanan', 'tanggal', 'meja', 'item', 'qty', 'harga', 'diskon', 'total', 'metode_bayar'],
-    });
+    const csvContent = stringify(rows, { header: true, columns: [...EXPORT_COLUMNS] });
 
-    const ymd = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    const ymd = wibDate(new Date()).replace(/-/g, '');
     const fileName = `matwona_transaksi_${ymd}.csv`;
 
     return {

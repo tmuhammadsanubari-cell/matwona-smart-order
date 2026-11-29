@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { ErrorCode } from 'shared';
+import { ErrorCode, type PosSyncChange, type PosSyncDiffRow, type PosSyncPreviewDto } from 'shared';
 import {
   MappingEntity,
   OrderSource,
@@ -22,26 +22,23 @@ import {
   type RowError,
 } from './adapters/pos-sync.adapter.js';
 
-export interface DiffProduct {
-  name: string;
-  categoryName?: string;
-  sku?: string;
-  status: 'new' | 'changed' | 'unchanged';
-  oldPrice?: number;
-  newPrice: number;
-}
+export type PreviewResult = PosSyncPreviewDto;
 
-export interface PreviewResult {
-  logId: string;
-  fileName?: string;
-  summary: {
-    newCount: number;
-    changedCount: number;
-    unchangedCount: number;
-    errorCount: number;
-  };
-  diff: DiffProduct[];
-  errors: RowError[];
+/** Fields that applying `next` would overwrite; fields absent from the file are left alone. */
+function diffProduct(
+  current: { name: string; price: number; stock: number | null; isAvailable: boolean },
+  next: ExternalProduct,
+): PosSyncChange[] {
+  const changes: PosSyncChange[] = [];
+  if (current.name !== next.name) changes.push({ field: 'name', from: current.name, to: next.name });
+  if (current.price !== next.price) changes.push({ field: 'price', from: current.price, to: next.price });
+  if (next.stock !== undefined && next.stock !== current.stock) {
+    changes.push({ field: 'stock', from: current.stock, to: next.stock });
+  }
+  if (next.isActive !== undefined && next.isActive !== current.isAvailable) {
+    changes.push({ field: 'availability', from: current.isAvailable, to: next.isActive });
+  }
+  return changes;
 }
 
 @Injectable()
@@ -106,7 +103,7 @@ export class PosSyncService {
     const itemByOlsera = new Map(existingItems.filter((i) => i.olseraProductId).map((i) => [i.olseraProductId!, i]));
     const itemByName = new Map(existingItems.map((i) => [i.name.trim().toLowerCase(), i]));
 
-    const diff: DiffProduct[] = [];
+    const diff: PosSyncDiffRow[] = [];
     let newCount = 0;
     let changedCount = 0;
     let unchangedCount = 0;
@@ -126,25 +123,19 @@ export class PosSyncService {
           status: 'new',
           newPrice: item.price,
         });
-      } else if (match.price !== item.price || match.name !== item.name) {
-        changedCount++;
-        diff.push({
-          name: item.name,
-          categoryName: item.categoryName,
-          sku: item.sku,
-          status: 'changed',
-          oldPrice: match.price,
-          newPrice: item.price,
-        });
       } else {
-        unchangedCount++;
+        const changes = diffProduct(match, item);
+        if (changes.length > 0) changedCount++;
+        else unchangedCount++;
         diff.push({
           name: item.name,
-          categoryName: item.categoryName,
+          // Existing items keep their Smart Order category, so show that one.
+          categoryName: match.category?.name,
           sku: item.sku,
-          status: 'unchanged',
+          status: changes.length > 0 ? 'changed' : 'unchanged',
           oldPrice: match.price,
           newPrice: item.price,
+          ...(changes.length > 0 ? { changes } : {}),
         });
       }
     }
@@ -181,6 +172,7 @@ export class PosSyncService {
       },
       diff,
       errors: pullResult.errors,
+      warnings: pullResult.warnings ?? [],
     };
   }
 
@@ -205,21 +197,18 @@ export class PosSyncService {
       const catMap = new Map(existingCategories.map((c) => [c.name.trim().toLowerCase(), c]));
 
       let sortOrderCounter = existingCategories.length;
-      for (const item of items) {
-        const catName = item.categoryName?.trim() || 'Umum';
-        const lowerCat = catName.toLowerCase();
-        let cat = catMap.get(lowerCat);
+      // Categories are created only when an item is actually placed in them.
+      const ensureCategory = async (name: string) => {
+        const key = name.toLowerCase();
+        let cat = catMap.get(key);
         if (!cat) {
-          cat = await tx.category.create({
-            data: {
-              outletId,
-              name: catName,
-              sortOrder: sortOrderCounter++,
-            },
-          });
-          catMap.set(lowerCat, cat);
+          cat = await tx.category.create({ data: { outletId, name, sortOrder: sortOrderCounter++ } });
+          catMap.set(key, cat);
         }
+        return cat;
+      };
 
+      for (const item of items) {
         // Cari item berdasarkan olseraProductId, sku, atau nama
         let existingItem = null;
         if (item.externalId) {
@@ -243,8 +232,9 @@ export class PosSyncService {
             where: { id: existingItem.id },
             data: {
               name: item.name,
+              // categoryId is left alone: categories of existing items follow the Matwona menu book (PRD 2.2.10).
               price: item.price,
-              stock: item.stock !== undefined ? item.stock : existingItem.stock,
+              stock:item.stock !== undefined ? item.stock : existingItem.stock,
               isAvailable: item.isActive !== undefined ? item.isActive : existingItem.isAvailable,
               olseraProductId: item.externalId || existingItem.olseraProductId,
               sku: item.sku || existingItem.sku,
@@ -255,7 +245,7 @@ export class PosSyncService {
           await tx.menuItem.create({
             data: {
               outletId,
-              categoryId: cat.id,
+              categoryId: (await ensureCategory(item.categoryName?.trim() || 'Umum')).id,
               name: item.name,
               price: item.price,
               sku: item.sku || undefined,

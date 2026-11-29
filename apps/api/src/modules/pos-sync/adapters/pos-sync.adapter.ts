@@ -44,6 +44,8 @@ export interface RowError {
 export interface PullResult<T> {
   items: T[];
   errors: RowError[];
+  /** File-level notes shown to the admin before applying. */
+  warnings?: string[];
 }
 
 /** Pesanan digital yang sudah lunas, siap dikirim/diekspor ke POS. */

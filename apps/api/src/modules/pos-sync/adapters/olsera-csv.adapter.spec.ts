@@ -79,13 +79,40 @@ Es Kopi Susu,,,Kopi,,,,7.0,IDR,119000.0,0.0,17850.0,0.0,0.0,101150.0,57169.0,439
         name: 'Bakmie Abon Ayam',
         categoryName: 'Bakmie',
         price: 33000,
-        stock: 1,
-        isActive: true,
       });
       expect(res.items[1]?.name).toBe('Bakmie Tuna Lada Garam');
       expect(res.items[1]?.categoryName).toBe('Bakmie');
       expect(res.items[2]?.name).toBe('Es Kopi Susu');
       expect(res.items[2]?.categoryName).toBe('Kopi');
+      expect(res.warnings?.[0]).toContain('laporan penjualan');
+    });
+
+    it('laporan penjualan: harga satuan = subtotal / terjual meski pemetaan lama menunjuk subtotal & sold qty', async () => {
+      const csv = `product,group,sold qty,subtotal sales amount
+Bakmie Tuna Lada Garam,Bakmie,3.0,105000.0
+Menu Gratis,Bakmie,2.0,0.0
+Harga Campur,Bakmie,3.0,100000.0`;
+
+      const res = await adapter.pullProducts({
+        file: Buffer.from(csv),
+        columnMapping: { product: 'name', group: 'categoryName', 'sold qty': 'stock', 'subtotal sales amount': 'price' },
+      });
+
+      expect(res.items).toHaveLength(1);
+      expect(res.items[0]?.price).toBe(35000);
+      expect(res.items[0]?.stock).toBeUndefined();
+      expect(res.items[0]?.isActive).toBeUndefined();
+      expect(res.errors.map((e) => e.row)).toEqual([3, 4]);
+    });
+
+    it('tanpa kolom stok & status → tidak mengisi nilai; sel stok kosong → null', async () => {
+      const without = await adapter.pullProducts({ file: Buffer.from('Nama Produk,Harga Jual\nTuna Geprek,38000') });
+      expect(without.items[0]?.stock).toBeUndefined();
+      expect(without.items[0]?.isActive).toBeUndefined();
+      expect(without.warnings).toEqual([]);
+
+      const empty = await adapter.pullProducts({ file: Buffer.from('Nama Produk,Harga Jual,Stok\nTuna Geprek,38000,') });
+      expect(empty.items[0]?.stock).toBeNull();
     });
   });
 
@@ -110,6 +137,8 @@ OLS-TRX-102,2026-11-08 12:15:00,Bakmie Tuna,1,33000,0,Tunai`;
       expect(trx2).toBeDefined();
       expect(trx2?.lines).toHaveLength(1);
       expect(trx2?.lines[0]?.name).toBe('Bakmie Tuna');
+      // Timestamps without an offset are WIB.
+      expect(trx2?.occurredAt.toISOString()).toBe('2026-11-08T05:15:00.000Z');
     });
   });
 
@@ -118,7 +147,8 @@ OLS-TRX-102,2026-11-08 12:15:00,Bakmie Tuna,1,33000,0,Tunai`;
       const res = await adapter.pushTransactions([
         {
           orderCode: 'MTW-261111-0001',
-          paidAt: new Date('2026-11-11T12:00:00Z'),
+          // 23.30 UTC is already the next day in WIB.
+          paidAt: new Date('2026-11-11T23:30:00Z'),
           tableLabel: 'A3',
           paymentMethod: 'CASHIER',
           subtotalAmount: 19000,
@@ -141,10 +171,10 @@ OLS-TRX-102,2026-11-08 12:15:00,Bakmie Tuna,1,33000,0,Tunai`;
       expect(res.kind).toBe('file');
       if (res.kind === 'file') {
         const text = res.content.toString('utf-8');
-        expect(text).toContain('kode_pesanan,tanggal,meja,item,qty,harga,diskon,total,metode_bayar');
-        expect(text).toContain('MTW-261111-0001');
-        expect(text).toContain('Tuna Sambal Matah (Reguler)');
-        expect(text).toContain('19000');
+        expect(text).toContain('kode_pesanan,tanggal,meja,item,sku,qty,harga,diskon,total,metode_bayar,status_bayar');
+        expect(text).toContain(
+          'MTW-261111-0001,2026-11-12 06:30:00,A3,Tuna Sambal Matah (Reguler),TN-SMT-R,1,19000,0,19000,CASHIER,PAID',
+        );
       }
     });
   });

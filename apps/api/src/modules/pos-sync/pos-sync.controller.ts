@@ -16,12 +16,14 @@ import {
   ErrorCode,
   olseraTestProbeSchema,
   olseraTestTokenSchema,
+  savePosMappingSchema,
   type ApiSuccess,
   type AuthUser,
   type OlseraTestProbeInput,
   type OlseraTestProbeResult,
   type OlseraTestTokenInput,
   type OlseraTestTokenResult,
+  type SavePosMappingInput,
 } from 'shared';
 import { AppException } from '../../common/app.exception.js';
 import { MappingEntity } from '../../generated/prisma/client.js';
@@ -78,11 +80,10 @@ export class PosSyncController {
   @Put('mapping')
   async saveMapping(
     @CurrentUser() user: AuthUser,
-    @Body('entity') entityStr: string,
-    @Body('mapping') mapping: Record<string, string>,
+    @Body(new ZodValidationPipe(savePosMappingSchema)) body: SavePosMappingInput,
   ): Promise<ApiSuccess<Record<string, string>>> {
-    const entity = entityStr === 'HISTORY_IMPORT' ? MappingEntity.HISTORY_IMPORT : MappingEntity.PRODUCT;
-    const result = await this.posSync.saveMapping(user.outletId, entity, mapping);
+    const entity = body.entity === 'HISTORY_IMPORT' ? MappingEntity.HISTORY_IMPORT : MappingEntity.PRODUCT;
+    const result = await this.posSync.saveMapping(user.outletId, entity, body.mapping);
     return { success: true, data: result };
   }
 
