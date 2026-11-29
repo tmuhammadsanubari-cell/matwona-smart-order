@@ -33,6 +33,11 @@ function inspect(minTarget) {
   const doc = document.documentElement;
   const small = [...document.querySelectorAll('button, a[href], input, textarea, select, [role="button"]')]
     .filter((el) => {
+      if (el.matches('input[type="radio"], input[type="checkbox"]')) {
+        const label = el.closest('label');
+        const target = label?.getBoundingClientRect();
+        if (target && target.width >= minTarget && target.height >= minTarget) return false;
+      }
       const r = el.getBoundingClientRect();
       return r.width > 0 && r.height > 0 && (r.height < minTarget || r.width < minTarget);
     })

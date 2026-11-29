@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { ErrorCode } from 'shared';
 import { AppException } from '../../common/app.exception.js';
+import { wibDateOnly, wibDayOfWeek } from '../../common/wib-date.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 
 export interface PromoDto {
@@ -20,9 +21,40 @@ export interface PromoDto {
   createdAt: Date;
 }
 
+export interface PublicPromoDto {
+  id: string;
+  title: string;
+  description: string | null;
+  discountType: 'PERCENT' | 'NOMINAL';
+  discountValue: number;
+  minPurchase: number;
+  endsOn: Date;
+}
+
 @Injectable()
 export class PromosService {
   constructor(@Inject(PrismaService) private readonly prisma: PrismaService) {}
+
+  async listActiveForOutlet(slug: string): Promise<PublicPromoDto[]> {
+    if (!/^[a-z0-9-]{1,50}$/.test(slug)) return [];
+    const outlet = await this.prisma.outlet.findUnique({ where: { slug }, select: { id: true } });
+    if (!outlet) return [];
+    const now = new Date();
+    const day = wibDayOfWeek(now);
+    const today = wibDateOnly(now);
+    const promos = await this.prisma.promo.findMany({
+      where: { outletId: outlet.id, isActive: true, startsOn: { lte: today }, endsOn: { gte: today } },
+      orderBy: { createdAt: 'desc' },
+    });
+    return promos
+      .filter((promo) => (promo.activeDays.length === 0 || promo.activeDays.includes(day)) &&
+        (promo.maxQuantity === null || promo.usedQuantity < promo.maxQuantity))
+      .map((promo) => ({
+        id: promo.id, title: promo.title, description: promo.description,
+        discountType: promo.discountType, discountValue: promo.discountValue,
+        minPurchase: promo.minPurchase, endsOn: promo.endsOn,
+      }));
+  }
 
   async list(outletId: string): Promise<PromoDto[]> {
     const promos = await this.prisma.promo.findMany({

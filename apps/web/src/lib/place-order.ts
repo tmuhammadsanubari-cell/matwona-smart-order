@@ -11,6 +11,7 @@ export interface PlaceOrderInput {
   customerPhone?: string;
   paymentMethod: PaymentMethod;
   lines: CartLine[];
+  recommendationSessionId?: string;
 }
 
 /** Payload POST /public/orders. `expectedUnitPrice` = harga yang dilihat pelanggan (deteksi PRICE_CHANGED). */
@@ -19,6 +20,7 @@ export function buildOrderPayload(input: PlaceOrderInput): CreateOrderInput {
     customerName: input.customerName.trim(),
     customerPhone: input.customerPhone?.trim() || undefined,
     paymentMethod: input.paymentMethod,
+    ...(input.recommendationSessionId ? { recommendationSessionId: input.recommendationSessionId } : {}),
     items: input.lines.map((line) => ({
       menuItemId: line.menuItemId,
       quantity: line.quantity,

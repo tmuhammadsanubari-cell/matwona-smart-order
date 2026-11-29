@@ -27,6 +27,12 @@ describe('store keranjang (FR-003)', () => {
     expect(state().lines[0]!.quantity).toBe(20);
   });
 
+  it('keeps recommendation attribution when an existing item is added from a recommendation', () => {
+    state().add(tuna);
+    state().add({ ...tuna, fromRecommendation: true });
+    expect(state().lines[0]).toMatchObject({ menuItemId: 't1', quantity: 2, fromRecommendation: true });
+  });
+
   it('setQuantity: 0 menghapus baris, nilai > 20 dibatasi', () => {
     state().add(tuna);
     state().add(teh);

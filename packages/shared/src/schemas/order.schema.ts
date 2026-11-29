@@ -25,6 +25,17 @@ export const createOrderItemSchema = z.object({
   expectedUnitPrice: z.number().int().nonnegative().optional(),
 });
 
+export const orderPricePreviewSchema = z.object({
+  items: z.array(createOrderItemSchema).min(1, 'Keranjang masih kosong').max(50),
+});
+export type OrderPricePreviewInput = z.infer<typeof orderPricePreviewSchema>;
+
+export interface OrderPricePreviewDto {
+  subtotalAmount: number;
+  discountAmount: number;
+  totalAmount: number;
+}
+
 export const createOrderSchema = z.object({
   customerName: z.string().trim().min(2, 'Nama minimal 2 karakter').max(50, 'Nama maksimal 50 karakter'),
   customerPhone: z

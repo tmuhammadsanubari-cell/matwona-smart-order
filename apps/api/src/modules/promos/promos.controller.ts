@@ -1,8 +1,19 @@
 import { Body, Controller, Delete, Get, Inject, Param, Patch, Post } from '@nestjs/common';
 import type { ApiSuccess, AuthUser } from 'shared';
-import { Roles } from '../../common/decorators/auth.decorators.js';
+import { Public, Roles } from '../../common/decorators/auth.decorators.js';
 import { CurrentUser } from '../../common/decorators/current-user.decorator.js';
-import { PromosService, type PromoDto } from './promos.service.js';
+import { PromosService, type PromoDto, type PublicPromoDto } from './promos.service.js';
+
+@Public()
+@Controller('public/outlets/:slug/promos')
+export class PublicPromosController {
+  constructor(@Inject(PromosService) private readonly promosService: PromosService) {}
+
+  @Get()
+  async list(@Param('slug') slug: string): Promise<ApiSuccess<PublicPromoDto[]>> {
+    return { success: true, data: await this.promosService.listActiveForOutlet(slug) };
+  }
+}
 
 @Roles('ADMIN')
 @Controller('promos')

@@ -62,7 +62,7 @@ export function MenuGroupCard({
             onClick={onSelect}
             aria-label={`Pilih varian ${name}`}
             className={cx(
-              'text-left after:absolute after:inset-0 after:rounded-card focus-visible:outline-none',
+              'inline-flex min-h-11 items-center text-left after:absolute after:inset-0 after:rounded-card focus-visible:outline-none',
               'focus-visible:after:outline-3 focus-visible:after:outline-accent',
               soldOut ? 'text-muted' : 'text-ink',
             )}
