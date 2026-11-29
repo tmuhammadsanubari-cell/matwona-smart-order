@@ -151,7 +151,6 @@ export function LandingMenu() {
                     key={item.sku}
                     type="button"
                     onClick={() => setActiveItem({ ...item, category: section.name })}
-                    aria-label={`Lihat detail ${item.name}, ${formatRupiah(item.price)}`}
                     className="group flex min-h-16 w-full items-start justify-between gap-3 border-b border-line py-4 text-left transition-colors hover:bg-cream/60"
                   >
                     <span className="flex min-w-0 flex-1 flex-col gap-1">

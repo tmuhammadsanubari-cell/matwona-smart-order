@@ -28,7 +28,7 @@ describe('LandingPage (FR-012)', () => {
   it('keeps the menu detail sheet read-only', () => {
     render(<LandingPage />);
 
-    fireEvent.click(screen.getAllByRole('button', { name: /^Lihat detail / })[0]!);
+    fireEvent.click(screen.getByRole('button', { name: /Matwona Sambal Matah Reguler/ }));
 
     expect(screen.getByRole('dialog')).toBeTruthy();
     expect(systemLinks()).toEqual([]);

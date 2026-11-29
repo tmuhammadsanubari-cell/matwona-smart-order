@@ -130,6 +130,8 @@ export default function LandingPage() {
         </nav>
       </header>
 
+      <main>
+
       {/* Screen 1: Hero Editorial Restoran (Split 6/6 dengan Foto Asli) */}
       <section className="mx-auto max-w-6xl px-4 pt-12 pb-12 sm:px-6 sm:pt-20 sm:pb-16">
         <div className="grid grid-cols-1 items-center gap-10 lg:grid-cols-12 lg:gap-12">
@@ -183,7 +185,7 @@ export default function LandingPage() {
             <div className="group relative overflow-hidden rounded-3xl border-4 border-white bg-white p-3 shadow-xl">
               <div className="relative aspect-4/3 w-full overflow-hidden rounded-2xl bg-[#EFEFD8]">
                 <Image
-                  src="/menu/tuna-matah-reguler.png"
+                  src="/menu/tuna-matah-reguler-hero.webp"
                   alt="Matwona Sambal Matah Reguler"
                   fill
                   sizes="(max-width: 1024px) 100vw, 40vw"
@@ -491,6 +493,8 @@ export default function LandingPage() {
         </Reveal>
       </section>
 
+      </main>
+
       {/* Screen 6: Brand Footer (footer-visit) */}
       <WhatsappButton href="https://wa.me/6285139839347?text=Halo%20Matwona%2C%20saya%20mau%20tanya%20info%20menu%20dan%20lokasi" />
 
@@ -503,7 +507,7 @@ export default function LandingPage() {
               <p className="text-base font-bold text-[#FFFFCA]">
                 Two worlds. One table. Simply, makan.
               </p>
-              <p className="text-xs text-[#FFFFCA]/80">
+              <p className="text-xs text-[#FFFFCA]">
                 Rumah makan spesialis olahan tuna segar dan ayam kampung berlokasi di Bandung, Jawa
                 Barat.
               </p>
@@ -513,10 +517,10 @@ export default function LandingPage() {
               <span className="font-black uppercase tracking-wider text-[#FFFFCA]">
                 Alamat & Kontak
               </span>
-              <p className="text-[#FFFFCA]/80">
+              <p className="text-[#FFFFCA]">
                 Jl. Palasari No. 22, Malabar, Kec. Lengkong, Kota Bandung, Jawa Barat 40262
               </p>
-              <p className="text-[#FFFFCA]/80">Senin – Minggu (11.00 – 21.00 WIB)</p>
+              <p className="text-[#FFFFCA]">Senin – Minggu (11.00 – 21.00 WIB)</p>
               <p className="mt-1">
                 <a
                   href="https://wa.me/6285139839347"
@@ -533,7 +537,7 @@ export default function LandingPage() {
               <span className="font-black uppercase tracking-wider text-[#FFFFCA]">
                 Tautan Cepat
               </span>
-              <div className="flex flex-col gap-1.5 font-semibold text-cream/80">
+              <div className="flex flex-col gap-1.5 font-semibold text-cream">
                 <a
                   href="#menu"
                   className="inline-flex min-h-11 items-center transition-colors hover:text-white"
@@ -556,7 +560,7 @@ export default function LandingPage() {
             </div>
           </div>
 
-          <div className="flex flex-col items-center justify-between gap-4 border-t border-[#FFFFCA]/20 pt-8 text-xs text-[#FFFFCA]/70 sm:flex-row">
+          <div className="flex flex-col items-center justify-between gap-4 border-t border-[#FFFFCA]/20 pt-8 text-xs text-[#FFFFCA] sm:flex-row">
             <span>© 2026 Matwona Kitchen Bandung. Semua hak cipta dilindungi.</span>
             <span>
               Foto menu: materi Matwona. Foto suasana: Wikimedia Commons (CC BY-SA 4.0 / Public

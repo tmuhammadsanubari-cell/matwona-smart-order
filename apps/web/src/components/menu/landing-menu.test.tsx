@@ -15,6 +15,6 @@ it('replaces the printed fallback with the current public menu and price', async
   };
   vi.mocked(apiFetch).mockResolvedValue(menu);
   render(<LandingMenu />);
-  expect(await screen.findByRole('button', { name: 'Lihat detail Tuna Musim Ini, Rp 27.000' })).toBeTruthy();
-  expect(screen.queryByRole('button', { name: /Lihat detail Matwona Sambal Matah Reguler/ })).toBeNull();
+  expect(await screen.findByRole('button', { name: /Tuna Musim Ini.*Rp 27.000/ })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: /Matwona Sambal Matah Reguler/ })).toBeNull();
 });
