@@ -99,7 +99,7 @@ def seed(engine, outlet_id: str, df: pd.DataFrame, item_map: dict[str, str]) -> 
             subtotal = sum(qty * price for _, _, qty, price in items)
             order_code = f"OLS-{str(order_no)[-8:]}"
 
-            conn.execute(text("""
+            result = conn.execute(text("""
                 INSERT INTO orders (
                     id, order_code, outlet_id, table_id, customer_name,
                     status, payment_method, payment_status,
@@ -112,9 +112,17 @@ def seed(engine, outlet_id: str, df: pd.DataFrame, item_map: dict[str, str]) -> 
                     'OLSERA_IMPORT', :ts, :ts, :ts
                 )
                 ON CONFLICT (order_code) DO NOTHING
+                RETURNING id
             """), {"id": uuid.UUID(order_id), "code": order_code,
                    "outlet_id": uuid.UUID(outlet_id),
                    "subtotal": subtotal, "ts": ts})
+
+            row_returned = result.fetchone()
+            if not row_returned:
+                # Order sudah ada, skip agar tidak timbul FK violation di order_items
+                skipped += 1
+                continue
+            actual_order_id = str(row_returned[0])
 
             for item_id, name, qty, price in items:
                 conn.execute(text("""
@@ -125,7 +133,7 @@ def seed(engine, outlet_id: str, df: pd.DataFrame, item_map: dict[str, str]) -> 
                         :id, :order_id, :item_id, :name,
                         :qty, :price, 0, :total, :ts
                     )
-                """), {"id": uuid.UUID(str(uuid.uuid4())), "order_id": uuid.UUID(order_id),
+                """), {"id": uuid.UUID(str(uuid.uuid4())), "order_id": uuid.UUID(actual_order_id),
                        "item_id": uuid.UUID(item_id), "name": name,
                        "qty": qty, "price": price, "total": qty * price, "ts": ts})
             inserted += 1
