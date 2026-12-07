@@ -1,4 +1,6 @@
+from contextlib import asynccontextmanager
 from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from fastapi import Depends, FastAPI, Header, HTTPException
 
@@ -6,13 +8,9 @@ from app.config import settings
 from app.services.miner import Rule, recommend_for_cart
 from app.services.popularity import time_slot
 
-app = FastAPI(
-    title="Matwona Reco Service",
-    description="Rekomendasi menu: FP-Growth (sering dibeli bersama) + popularitas per slot waktu.",
-    version="0.1.0",
-)
+WIB = ZoneInfo("Asia/Jakarta")
 
-# Cache per outlet_id: (rules, popular_by_slot)
+# Cache per outlet_id: (rules, popular_by_slot) — dikosongkan tiap jam agar popularitas segar.
 _cache: dict[str, tuple[list[Rule], dict[str, list[str]]]] = {}
 
 
@@ -31,6 +29,96 @@ def _load_cache(outlet_id: str) -> tuple[list[Rule], dict[str, list[str]]]:
             popular = {s: top for s in ("MORNING", "LUNCH", "AFTERNOON", "DINNER")}
         _cache[outlet_id] = (rules, popular)
     return _cache[outlet_id]
+
+
+def _retrain_outlet(outlet_id: str) -> int:
+    """Retrain FP-Growth untuk satu outlet, kembalikan jumlah rule baru."""
+    from app.db import load_baskets_with_time, save_training_result
+    from app.services.evaluate import evaluate
+    from app.services.miner import mine_rules
+
+    now = datetime.now(tz=WIB)
+    model_version = f"fpg-{now.strftime('%Y%m%d-%H%M')}"
+
+    timed_baskets = load_baskets_with_time(outlet_id, window_days=settings.reco_training_window_days)
+    if len(timed_baskets) < 10:
+        return 0
+
+    metrics_obj = evaluate(
+        timed_baskets,
+        holdout_ratio=settings.reco_holdout_ratio,
+        min_support=settings.reco_min_support,
+        min_confidence=settings.reco_min_confidence,
+        min_lift=settings.reco_min_lift,
+    )
+    train_baskets = [
+        b for _, b in sorted(timed_baskets, key=lambda x: x[0])[: int(len(timed_baskets) * (1 - settings.reco_holdout_ratio))]
+    ]
+    rules = mine_rules(
+        train_baskets,
+        min_support=settings.reco_min_support,
+        min_confidence=settings.reco_min_confidence,
+        min_lift=settings.reco_min_lift,
+    )
+    metrics_dict = {
+        "hitRateAt3": metrics_obj.hit_rate_at_k,
+        "precisionAt3": metrics_obj.precision_at_k,
+        "baselineHitRateAt3": metrics_obj.baseline_hit_rate_at_k,
+        "coverage": metrics_obj.coverage,
+        "trainSize": metrics_obj.train_size,
+        "holdoutSize": metrics_obj.holdout_size,
+    }
+    params_dict = {
+        "minSupport": settings.reco_min_support,
+        "minConfidence": settings.reco_min_confidence,
+        "minLift": settings.reco_min_lift,
+        "windowDays": settings.reco_training_window_days,
+    }
+    save_training_result(outlet_id, rules, metrics_dict, model_version, params=params_dict)
+    _cache.pop(outlet_id, None)
+    return len(rules)
+
+
+def _scheduled_refresh() -> None:
+    """Hapus cache tiap jam agar popularitas per slot dimuat ulang dari DB."""
+    _cache.clear()
+
+
+def _scheduled_retrain() -> None:
+    """Retrain semua outlet aktif setiap hari jam 03:00 WIB."""
+    from app.db import get_active_outlet_ids
+    try:
+        for outlet_id in get_active_outlet_ids():
+            try:
+                n = _retrain_outlet(outlet_id)
+                print(f"[retrain] outlet={outlet_id} rules={n}")
+            except Exception as e:
+                print(f"[retrain] outlet={outlet_id} gagal: {e}")
+    except Exception as e:
+        print(f"[retrain] gagal ambil outlet: {e}")
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    from apscheduler.schedulers.asyncio import AsyncIOScheduler
+
+    scheduler = AsyncIOScheduler(timezone=WIB)
+    # Refresh cache popularitas tiap jam
+    scheduler.add_job(_scheduled_refresh, "interval", hours=1, id="refresh_cache")
+    # Retrain FP-Growth tiap hari jam 03:00 WIB
+    scheduler.add_job(_scheduled_retrain, "cron", hour=3, minute=0, id="daily_retrain")
+    scheduler.start()
+    print("[scheduler] aktif: refresh tiap jam, retrain tiap hari 03:00 WIB")
+    yield
+    scheduler.shutdown()
+
+
+app = FastAPI(
+    title="Matwona Reco Service",
+    description="Rekomendasi menu: FP-Growth (sering dibeli bersama) + popularitas per slot waktu.",
+    version="0.1.0",
+    lifespan=lifespan,
+)
 
 
 @app.get("/health")
@@ -87,55 +175,19 @@ def recommend(outlet_id: str, cart_item_ids: str = "", limit: int = 3) -> dict:
 @app.post("/internal/train", dependencies=[Depends(require_internal_key)])
 def train(outlet_id: str) -> dict:
     """Training ulang FP-Growth dari data transaksi DB, simpan rule aktif."""
-    from app.db import load_baskets_with_time, save_training_result
-    from app.services.evaluate import evaluate
-
-    now = datetime.now()
-    model_version = f"fpg-{now.strftime('%Y%m%d-%H%M')}"
+    from app.db import load_baskets_with_time
 
     timed_baskets = load_baskets_with_time(outlet_id, window_days=settings.reco_training_window_days)
     if len(timed_baskets) < 10:
         raise HTTPException(status_code=422, detail="Data transaksi tidak cukup untuk training (min. 10 basket).")
 
-    metrics_obj = evaluate(
-        timed_baskets,
-        holdout_ratio=settings.reco_holdout_ratio,
-        min_support=settings.reco_min_support,
-        min_confidence=settings.reco_min_confidence,
-        min_lift=settings.reco_min_lift,
-    )
-
-    from app.services.miner import mine_rules
-    train_baskets = [b for _, b in sorted(timed_baskets, key=lambda x: x[0])[:int(len(timed_baskets) * (1 - settings.reco_holdout_ratio))]]
-    rules = mine_rules(train_baskets, min_support=settings.reco_min_support, min_confidence=settings.reco_min_confidence, min_lift=settings.reco_min_lift)
-
-    metrics_dict = {
-        "hitRateAt3": metrics_obj.hit_rate_at_k,
-        "precisionAt3": metrics_obj.precision_at_k,
-        "baselineHitRateAt3": metrics_obj.baseline_hit_rate_at_k,
-        "coverage": metrics_obj.coverage,
-        "trainSize": metrics_obj.train_size,
-        "holdoutSize": metrics_obj.holdout_size,
-    }
-    params_dict = {
-        "minSupport": settings.reco_min_support,
-        "minConfidence": settings.reco_min_confidence,
-        "minLift": settings.reco_min_lift,
-        "windowDays": settings.reco_training_window_days,
-    }
-    save_training_result(outlet_id, rules, metrics_dict, model_version, params=params_dict)
-
-    # Invalidasi cache supaya /recommend pakai rule baru
-    _cache.pop(outlet_id, None)
+    n_rules = _retrain_outlet(outlet_id)
 
     return {
         "success": True,
         "data": {
             "outlet_id": outlet_id,
-            "model_version": model_version,
-            "rule_count": len(rules),
-            "metrics": metrics_dict,
+            "rule_count": n_rules,
             "status": "TRAINED",
         },
     }
-

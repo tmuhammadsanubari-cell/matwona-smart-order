@@ -61,15 +61,15 @@ Prioritas: 🔴 Must · 🟡 Should · 🟢 Could
 
 | | ID | Task | Ref | Prio | Peran | Bergantung |
 |---|----|------|-----|------|-------|------------|
-| [ ] | S3-01 | `apps/reco`: training FP-Growth + popularitas per slot, simpan `recommendation_rules` & `recommendation_models` | FR-015, FR-016, FR-022 | 🔴 | AI | S2-09 |
-| [ ] | S3-02 | Evaluasi offline holdout: HitRate@3, Precision@3, coverage vs baseline terlaris | FR-015 | 🔴 | AI | S3-01 |
+| [x] | S3-01 | `apps/reco`: training FP-Growth + popularitas per slot, simpan `recommendation_rules` & `recommendation_models` | FR-015, FR-016, FR-022 | 🔴 | AI | S2-09 |
+| [x] | S3-02 | Evaluasi offline holdout: HitRate@3, Precision@3, coverage vs baseline terlaris | FR-015 | 🔴 | AI | S3-01 |
 | [x] | S3-03 | `GET /internal/recommend` + proxy API `GET /public/recommendations` dengan timeout & fallback | FR-015, NFR-004, NFR-020 | 🔴 | AI, BE | S3-01 |
-| [ ] | S3-04 | UI "Populer sekarang" & "Sering dibeli bersama" + pencatatan `recommendation_events` | FR-015, FR-016, FR-019 | 🔴 | FE1 | S3-03 |
-| [ ] | S3-05 | Modul `analytics`: summary, sales-trend, top-items, peak-hours, menu-engineering, export | FR-017, FR-018 | 🔴 | AI, BE | S2-09 |
-| [ ] | S3-06 | Dashboard analitik admin (Recharts, palet brand, filter tanggal & sumber) | FR-017, FR-018 | 🔴 | FE2 | S3-05 |
-| [ ] | S3-07 | Performa rekomendasi (impression, CTR, attach rate) + halaman rule & model | FR-019, FR-022 | 🟡 | AI, FE2 | S3-04 |
+| [x] | S3-04 | UI "Populer sekarang" & "Sering dibeli bersama" + pencatatan `recommendation_events` | FR-015, FR-016, FR-019 | 🔴 | FE1 | S3-03 |
+| [x] | S3-05 | Modul `analytics`: summary, sales-trend, top-items, peak-hours, menu-engineering, export | FR-017, FR-018 | 🔴 | AI, BE | S2-09 |
+| [x] | S3-06 | Dashboard analitik admin (Recharts, palet brand, filter tanggal & sumber) | FR-017, FR-018 | 🔴 | FE2 | S3-05 |
+| [x] | S3-07 | Performa rekomendasi (impression, CTR, attach rate) + halaman rule & model | FR-019, FR-022 | 🟡 | AI, FE2 | S3-04 |
 | [x] | S3-08 | Modul & halaman promo, penerapan otomatis saat checkout | FR-020 | 🟡 | BE, FE2 | S1-06 |
-| [ ] | S3-09 | Cloud Scheduler retrain harian 03:00 WIB | FR-022 | 🟡 | AI | S3-01 |
+| [x] | S3-09 | Cloud Scheduler retrain harian 03:00 WIB | FR-022 | 🟡 | AI | S3-01 |
 | [ ] | S3-10 | Uji coba di outlet Matwona (QR tercetak, data pesanan riil). *Keputusan mitra 24 Nov: dipasang setelah semua fitur selesai, tidak dipakai sementara dengan sinkron manual* | – | 🔴 | PM, QA | S2-* |
 
 ## Sprint 3B — Masukan Mitra 24 Nov (Minggu 11–13, target 7 Des, paling lambat 14 Des)

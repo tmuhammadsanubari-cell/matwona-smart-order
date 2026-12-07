@@ -2,9 +2,11 @@
 
 import { useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
+import { useEffect, useRef } from 'react';
 import { formatRupiah } from 'shared';
 import type { PublicMenuItem } from 'shared';
 import { BottomSheet, Button, buttonClassName, Card, EmptyState, type PhotoTone } from '@/components/ui';
+import { sendRecoEvents } from '@/lib/reco-events';
 import { summarizeCart, useCart } from '@/stores/cart';
 import { CartLineRow } from './cart-line-row';
 
@@ -27,6 +29,8 @@ export interface CartSheetProps {
   checkoutHref: string;
   /** Outlet ID untuk request rekomendasi AI. */
   outletId?: string;
+  /** Token meja, dipakai sebagai sessionId pencatatan reco events. */
+  sessionId?: string;
 }
 
 function AlertIcon() {
@@ -39,7 +43,7 @@ function AlertIcon() {
 }
 
 /** Keranjang sebagai bottom sheet dengan total yang selalu terlihat (FR-003, PRD 4.9; isi mengikuti desain C3). */
-export function CartSheet({ open, onClose, tableLabel, menuItems, photoTones, checkoutHref, outletId }: CartSheetProps) {
+export function CartSheet({ open, onClose, tableLabel, menuItems, photoTones, checkoutHref, outletId, sessionId }: CartSheetProps) {
   const lines = useCart((s) => s.lines);
   const setQuantity = useCart((s) => s.setQuantity);
   const setNote = useCart((s) => s.setNote);
@@ -65,6 +69,15 @@ export function CartSheet({ open, onClose, tableLabel, menuItems, photoTones, ch
     staleTime: 30_000,
     retry: false,
   });
+
+  // Catat IMPRESSION saat rekomendasi muncul (FR-019).
+  const impressedKey = useRef('');
+  useEffect(() => {
+    if (!open || !recoItems?.length || !outletId || !sessionId) return;
+    if (impressedKey.current === cartItemsKey) return;
+    impressedKey.current = cartItemsKey;
+    sendRecoEvents(outletId, sessionId, recoItems.map((r) => ({ menuItemId: r.id, eventType: 'IMPRESSION', source: 'CART_ASSOCIATION' })));
+  }, [open, recoItems, cartItemsKey, outletId, sessionId]);
 
   const recommendations: (RecoItem | PublicMenuItem)[] =
     recoItems && recoItems.length > 0
@@ -169,7 +182,10 @@ export function CartSheet({ open, onClose, tableLabel, menuItems, photoTones, ch
                     </div>
                     <button
                       type="button"
-                      onClick={() => add({ menuItemId: rec.id, name: rec.name, unitPrice: rec.price }, 1)}
+                      onClick={() => {
+                        add({ menuItemId: rec.id, name: rec.name, unitPrice: rec.price }, 1);
+                        if (outletId && sessionId) sendRecoEvents(outletId, sessionId, [{ menuItemId: rec.id, eventType: 'ADD_TO_CART', source: 'CART_ASSOCIATION' }]);
+                      }}
                       className="mt-2 inline-flex h-8 items-center justify-center rounded-lg border border-primary bg-surface text-xs font-extrabold text-primary transition hover:bg-primary hover:text-white"
                     >
                       + Tambah

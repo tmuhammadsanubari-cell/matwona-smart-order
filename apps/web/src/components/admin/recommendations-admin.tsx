@@ -27,9 +27,26 @@ interface ModelStatus {
   nextScheduledTraining: string;
 }
 
+interface PerformanceStats {
+  periodDays: number;
+  impressions: number;
+  addToCarts: number;
+  ctr: number;
+  cartAssocImpressions: number;
+  popularImpressions: number;
+  topAddedItems: Array<{ name: string; count: number }>;
+}
+
+const PERIOD_OPTIONS = [
+  { label: '7 Hari', value: 7 },
+  { label: '30 Hari', value: 30 },
+];
+
 export function RecommendationsAdmin() {
   const [rules, setRules] = useState<Rule[]>([]);
   const [model, setModel] = useState<ModelStatus | null>(null);
+  const [perf, setPerf] = useState<PerformanceStats | null>(null);
+  const [perfDays, setPerfDays] = useState(7);
   const [loading, setLoading] = useState(true);
   const [retraining, setRetraining] = useState(false);
 
@@ -46,16 +63,23 @@ export function RecommendationsAdmin() {
   };
 
   useEffect(() => {
+    staffFetch<PerformanceStats>(`/recommendations/performance?days=${perfDays}`).then(setPerf).catch(() => null);
+  }, [perfDays]);
+
+  useEffect(() => {
     loadData();
   }, []);
 
   const handleRetrain = async () => {
     setRetraining(true);
     try {
-      // Trigger python reco training endpoint or re-sync
-      await new Promise((resolve) => setTimeout(resolve, 1500));
-      alert('Model AI FP-Growth berhasil dilatih ulang dengan data transaksi terbaru.');
-      loadData();
+      const result = await staffFetch<{ triggered: boolean; message: string }>('/recommendations/retrain', {
+        method: 'POST',
+      });
+      alert(result.message);
+      if (result.triggered) loadData();
+    } catch {
+      alert('Gagal memicu latih ulang. Pastikan AI service sedang berjalan.');
     } finally {
       setRetraining(false);
     }
@@ -106,6 +130,74 @@ export function RecommendationsAdmin() {
           <span className="text-2xl font-black text-ink">{rules.length} Aturan</span>
           <span className="text-xs font-bold text-success">Lift &gt; 1.3 (Sangat Kuat)</span>
         </Card>
+      </div>
+
+      {/* Performa Rekomendasi (S3-07) */}
+      <div className="flex flex-col gap-3">
+        <div className="flex items-center justify-between gap-4">
+          <div>
+            <h3 className="text-sm font-black uppercase text-ink">Performa Rekomendasi</h3>
+            <p className="text-xs text-muted">Impression, CTR, dan item yang paling sering ditambahkan dari rekomendasi AI.</p>
+          </div>
+          <div className="flex gap-1">
+            {PERIOD_OPTIONS.map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => setPerfDays(opt.value)}
+                className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${perfDays === opt.value ? 'bg-primary text-white' : 'bg-surface border border-line text-muted hover:bg-cream'}`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <Card className="flex flex-col gap-1">
+            <span className="text-xs font-bold text-muted">Total Impression</span>
+            <span className="text-2xl font-black text-ink">{perf?.impressions.toLocaleString('id') ?? '—'}</span>
+            <span className="text-xs text-muted">{perfDays} hari terakhir</span>
+          </Card>
+          <Card className="flex flex-col gap-1">
+            <span className="text-xs font-bold text-muted">Tambah ke Keranjang</span>
+            <span className="text-2xl font-black text-ink">{perf?.addToCarts.toLocaleString('id') ?? '—'}</span>
+            <span className="text-xs text-muted">dari rekomendasi AI</span>
+          </Card>
+          <Card className="flex flex-col gap-1">
+            <span className="text-xs font-bold text-muted">CTR (Click-Through Rate)</span>
+            <span className={`text-2xl font-black ${(perf?.ctr ?? 0) >= 10 ? 'text-success' : 'text-ink'}`}>
+              {perf !== null ? `${perf.ctr}%` : '—'}
+            </span>
+            <span className="text-xs text-muted">tambah / impression</span>
+          </Card>
+          <Card className="flex flex-col gap-1">
+            <span className="text-xs font-bold text-muted">Sumber Impression</span>
+            <div className="flex flex-col gap-0.5 mt-1">
+              <span className="text-xs font-bold text-ink">Sering Dibeli: <span className="text-primary">{perf?.cartAssocImpressions ?? '—'}</span></span>
+              <span className="text-xs font-bold text-ink">Populer Sekarang: <span className="text-primary">{perf?.popularImpressions ?? '—'}</span></span>
+            </div>
+          </Card>
+        </div>
+
+        {perf && perf.topAddedItems.length > 0 && (
+          <Card className="flex flex-col gap-3">
+            <span className="text-xs font-black uppercase text-muted">Top Item Ditambahkan dari Rekomendasi</span>
+            <ol className="flex flex-col gap-2">
+              {perf.topAddedItems.map((item, i) => (
+                <li key={item.name} className="flex items-center gap-3">
+                  <span className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-black shrink-0 ${i === 0 ? 'bg-primary text-white' : 'bg-cream text-ink'}`}>{i + 1}</span>
+                  <span className="flex-1 text-sm font-bold text-ink truncate">{item.name}</span>
+                  <span className="text-xs font-bold text-muted">{item.count}× ditambahkan</span>
+                </li>
+              ))}
+            </ol>
+          </Card>
+        )}
+
+        {perf && perf.impressions === 0 && (
+          <p className="text-sm text-muted text-center py-4">Belum ada data impression dalam {perfDays} hari terakhir.</p>
+        )}
       </div>
 
       {/* Rules Table */}

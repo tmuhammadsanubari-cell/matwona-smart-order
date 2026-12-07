@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { PublicMenu, PublicMenuItem } from 'shared';
 import { CartBar } from '@/components/cart/cart-bar';
 import { CartSheet } from '@/components/cart/cart-sheet';
@@ -9,6 +9,7 @@ import { BottomSheet, Button, cx, EmptyState, Logo, toast, Toaster } from '@/com
 import { filterMenu, photoTonesByItem } from '@/lib/menu';
 import { buildMenuDisplayEntries } from '@/lib/menu-groups';
 import { activeOrderForTable, type PlacedOrder } from '@/lib/placed-orders';
+import { sendRecoEvents } from '@/lib/reco-events';
 import { loadCartForTable, summarizeCart, useCart } from '@/stores/cart';
 import { CategoryTabs } from './category-tabs';
 import { MenuDetailSheet } from './menu-detail-sheet';
@@ -20,6 +21,22 @@ export interface MenuViewProps {
   token: string;
   tableLabel: string;
   menu: PublicMenu;
+}
+
+interface PopularItem {
+  id: string;
+  name: string;
+  price: number;
+  imageUrl: string | null;
+}
+
+function getSlotLabel(): string {
+  const hour = new Date().toLocaleString('en-US', { timeZone: 'Asia/Jakarta', hour: 'numeric', hour12: false });
+  const h = Number(hour);
+  if (h >= 6 && h < 10) return 'pagi ini';
+  if (h >= 10 && h < 15) return 'siang ini';
+  if (h >= 15 && h < 18) return 'sore ini';
+  return 'malam ini';
 }
 
 export const ADDED_TO_CART = 'Ditambahkan ke keranjang';
@@ -65,6 +82,8 @@ export function MenuView({ token, tableLabel, menu }: MenuViewProps) {
   const [detailItem, setDetailItem] = useState<PublicMenuItem | null>(null);
   const [variantGroup, setVariantGroup] = useState<MenuVariantGroupSelection | null>(null);
   const [categorySheetOpen, setCategorySheetOpen] = useState(false);
+  const [popularItems, setPopularItems] = useState<PopularItem[]>([]);
+  const [slotLabel, setSlotLabel] = useState('sekarang');
   const lines = useCart((s) => s.lines);
   const add = useCart((s) => s.add);
   const setQuantity = useCart((s) => s.setQuantity);
@@ -92,6 +111,30 @@ export function MenuView({ token, tableLabel, menu }: MenuViewProps) {
       cancelled = true;
     };
   }, [token, menuItems]);
+
+  // Catat IMPRESSION "Populer sekarang" saat item pertama kali dimuat (FR-019).
+  const impressedPopular = useRef('');
+  useEffect(() => {
+    if (!popularItems.length) return;
+    const key = popularItems.map((i) => i.id).join(',');
+    if (impressedPopular.current === key) return;
+    impressedPopular.current = key;
+    sendRecoEvents(menu.outlet.id, token, popularItems.map((i) => ({ menuItemId: i.id, eventType: 'IMPRESSION', source: 'POPULAR_NOW' })));
+  }, [popularItems, menu.outlet.id, token]);
+
+  // Populer sekarang: item terlaris per slot waktu dari reco service (FR-013, NFR-020).
+  useEffect(() => {
+    setSlotLabel(getSlotLabel());
+    const outletId = menu.outlet.id;
+    if (!outletId) return;
+    const base = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000/api';
+    void fetch(`${base}/recommendations/public?outletId=${encodeURIComponent(outletId)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((json: { data?: PopularItem[] } | null) => {
+        if (json?.data?.length) setPopularItems(json.data.slice(0, 4));
+      })
+      .catch(() => {});
+  }, [menu.outlet.id]);
 
   // Tab aktif mengikuti kategori yang sedang terlihat di bawah tab sticky.
   useEffect(() => {
@@ -180,8 +223,8 @@ export function MenuView({ token, tableLabel, menu }: MenuViewProps) {
               </div>
             </div>
 
-            {/* Rekomendasi horizontal Populer Sekarang (desain C1) */}
-            {menu.categories.length > 0 && (
+            {/* Rekomendasi horizontal Populer Sekarang — data dari reco service (FR-013, NFR-020). */}
+            {popularItems.length > 0 && (
               <div className="flex flex-col gap-2 pt-1">
                 <div className="flex flex-col gap-0.5">
                   <div className="flex items-center gap-1.5 text-base font-extrabold text-ink">
@@ -190,22 +233,20 @@ export function MenuView({ token, tableLabel, menu }: MenuViewProps) {
                     </svg>
                     <span>Populer sekarang</span>
                   </div>
-                  <span className="text-xs font-semibold text-muted">Paling sering dipesan siang ini</span>
+                  <span className="text-xs font-semibold text-muted">Paling sering dipesan {slotLabel}</span>
                 </div>
 
                 <div className="no-scrollbar -mr-4 flex gap-2.5 overflow-x-auto pr-4 pb-1">
-                  {menu.categories
-                    .flatMap((c) => c.items)
-                    .filter((i) => i.isAvailable)
-                    .slice(0, 4)
-                    .map((popItem) => (
+                  {popularItems.map((popItem) => {
+                    const menuItem = menuItems.get(popItem.id);
+                    return (
                       <div
                         key={`pop-${popItem.id}`}
                         className="flex w-[140px] shrink-0 flex-col overflow-hidden rounded-control border border-line bg-surface shadow-xs"
                       >
                         <div
                           className="flex h-[80px] w-full cursor-pointer items-center justify-center bg-photo-tuna text-photo-tuna-ink"
-                          onClick={() => setDetailItem(popItem)}
+                          onClick={() => menuItem && setDetailItem(menuItem)}
                         >
                           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
                             <circle cx="12" cy="13" r="7" />
@@ -215,7 +256,7 @@ export function MenuView({ token, tableLabel, menu }: MenuViewProps) {
                         <div className="flex flex-1 flex-col justify-between gap-2 p-2.5">
                           <div
                             className="cursor-pointer text-xs font-extrabold leading-snug line-clamp-2 text-ink hover:text-primary"
-                            onClick={() => setDetailItem(popItem)}
+                            onClick={() => menuItem && setDetailItem(menuItem)}
                           >
                             {popItem.name}
                           </div>
@@ -223,18 +264,24 @@ export function MenuView({ token, tableLabel, menu }: MenuViewProps) {
                             <span className="text-xs font-extrabold text-primary">
                               {popItem.price >= 1000 ? `Rp${(popItem.price / 1000).toFixed(0)}rb` : `Rp${popItem.price}`}
                             </span>
-                            <button
-                              type="button"
-                              onClick={() => addItem(popItem)}
-                              aria-label={`Tambah cepat ${popItem.name}`}
-                              className="flex size-7 items-center justify-center rounded-lg bg-primary text-sm font-bold text-white transition hover:bg-primary-hover active:scale-95"
-                            >
-                              +
-                            </button>
+                            {menuItem && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  addItem(menuItem);
+                                  sendRecoEvents(menu.outlet.id, token, [{ menuItemId: popItem.id, eventType: 'ADD_TO_CART', source: 'POPULAR_NOW' }]);
+                                }}
+                                aria-label={`Tambah cepat ${popItem.name}`}
+                                className="flex size-7 items-center justify-center rounded-lg bg-primary text-sm font-bold text-white transition hover:bg-primary-hover active:scale-95"
+                              >
+                                +
+                              </button>
+                            )}
                           </div>
                         </div>
                       </div>
-                    ))}
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -394,6 +441,7 @@ export function MenuView({ token, tableLabel, menu }: MenuViewProps) {
         photoTones={photoTones}
         checkoutHref={`/m/${menu.outlet.slug}/t/${encodeURIComponent(token)}/checkout`}
         outletId={menu.outlet.id}
+        sessionId={token}
       />
     </main>
   );

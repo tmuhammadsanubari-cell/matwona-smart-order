@@ -234,3 +234,10 @@ def save_training_result(
                 "score": round(rule.confidence * rule.lift, 4),
                 "rule_type": "ASSOCIATION",
             })
+
+
+def get_active_outlet_ids() -> list[str]:
+    """Ambil semua outlet aktif untuk keperluan scheduled retrain."""
+    sql = text("SELECT id::text FROM outlets WHERE is_active = true")
+    with get_engine().connect() as conn:
+        return [row[0] for row in conn.execute(sql)]

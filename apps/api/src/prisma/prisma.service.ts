@@ -1,11 +1,13 @@
 import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '../generated/prisma/client.js';
 
 @Injectable()
 export class PrismaService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
-  constructor() {
-    super({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }) });
+  constructor(config: ConfigService) {
+    // Trim to guard against trailing \r from CRLF .env files on Windows.
+    super({ adapter: new PrismaPg({ connectionString: config.getOrThrow<string>('DATABASE_URL').trim() }) });
   }
 
   async onModuleInit() {
