@@ -139,22 +139,26 @@ export class RecommendationsService {
 
     // 1. Coba hubungi AI/ML microservice (FastAPI) dengan timeout 300 ms (NFR-004, NFR-020)
     try {
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      const headers: Record<string, string> = {};
       if (internalKey) {
         headers['X-Internal-Key'] = internalKey;
       }
 
-      const resp = await fetch(`${recoUrl}/internal/recommend`, {
-        method: 'POST',
+      const qp = new URLSearchParams({ outlet_id: outletId, cart_item_ids: currentItemIds.join(',') });
+      const resp = await fetch(`${recoUrl}/internal/recommend?${qp.toString()}`, {
+        method: 'GET',
         headers,
-        body: JSON.stringify({ item_ids: currentItemIds }),
         signal: AbortSignal.timeout(timeoutMs),
       });
 
       if (resp.ok) {
-        const data = (await resp.json()) as { recommendations?: Array<{ item_id: string; score: number }> };
-        if (data.recommendations?.length) {
-          const recIds = data.recommendations.map((r) => r.item_id).filter((id) => !currentItemIds.includes(id));
+        const data = (await resp.json()) as {
+          success?: boolean;
+          data?: { recommendations?: Array<{ menu_item_id: string; source: string; score: number }> };
+        };
+        const recs = data.data?.recommendations ?? [];
+        if (recs.length) {
+          const recIds = recs.map((r) => r.menu_item_id).filter((id) => !currentItemIds.includes(id));
           const items = await this.prisma.menuItem.findMany({
             where: { id: { in: recIds }, isAvailable: true, isArchived: false },
           });

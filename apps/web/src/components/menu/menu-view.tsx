@@ -393,6 +393,7 @@ export function MenuView({ token, tableLabel, menu }: MenuViewProps) {
         menuItems={menuItems}
         photoTones={photoTones}
         checkoutHref={`/m/${menu.outlet.slug}/t/${encodeURIComponent(token)}/checkout`}
+        outletId={menu.outlet.id}
       />
     </main>
   );

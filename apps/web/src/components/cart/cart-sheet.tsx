@@ -1,11 +1,20 @@
 'use client';
 
+import { useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
 import { formatRupiah } from 'shared';
 import type { PublicMenuItem } from 'shared';
 import { BottomSheet, Button, buttonClassName, Card, EmptyState, type PhotoTone } from '@/components/ui';
 import { summarizeCart, useCart } from '@/stores/cart';
 import { CartLineRow } from './cart-line-row';
+
+interface RecoItem {
+  id: string;
+  name: string;
+  price: number;
+  imageUrl: string | null;
+  reason: string;
+}
 
 export interface CartSheetProps {
   open: boolean;
@@ -16,6 +25,8 @@ export interface CartSheetProps {
   /** Warna placeholder foto per item. */
   photoTones: Map<string, PhotoTone>;
   checkoutHref: string;
+  /** Outlet ID untuk request rekomendasi AI. */
+  outletId?: string;
 }
 
 function AlertIcon() {
@@ -28,7 +39,7 @@ function AlertIcon() {
 }
 
 /** Keranjang sebagai bottom sheet dengan total yang selalu terlihat (FR-003, PRD 4.9; isi mengikuti desain C3). */
-export function CartSheet({ open, onClose, tableLabel, menuItems, photoTones, checkoutHref }: CartSheetProps) {
+export function CartSheet({ open, onClose, tableLabel, menuItems, photoTones, checkoutHref, outletId }: CartSheetProps) {
   const lines = useCart((s) => s.lines);
   const setQuantity = useCart((s) => s.setQuantity);
   const setNote = useCart((s) => s.setNote);
@@ -36,12 +47,31 @@ export function CartSheet({ open, onClose, tableLabel, menuItems, photoTones, ch
   const summary = summarizeCart(lines, menuItems);
   const canCheckout = summary.itemCount > 0 && summary.unavailable.length === 0;
 
-  // Rekomendasi pelengkap / sering dibeli bersama (desain C3):
-  // Pilih item yang tersedia dan belum ada di keranjang (misal minuman/camilan).
   const inCartIds = new Set(lines.map((l) => l.menuItemId));
-  const recommendations = Array.from(menuItems.values())
-    .filter((item) => item.isAvailable && !inCartIds.has(item.id))
-    .slice(0, 3);
+  const cartItemsKey = Array.from(inCartIds).sort().join(',');
+
+  // Rekomendasi dari AI service (sering dibeli bersama), fallback ke filter lokal (NFR-020).
+  const { data: recoItems } = useQuery<RecoItem[]>({
+    queryKey: ['recommendations', outletId, cartItemsKey],
+    queryFn: async () => {
+      const base = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000/api';
+      const params = new URLSearchParams({ outletId: outletId!, itemIds: cartItemsKey });
+      const resp = await fetch(`${base}/recommendations/public?${params.toString()}`);
+      if (!resp.ok) return [];
+      const json = (await resp.json()) as { success?: boolean; data?: RecoItem[] };
+      return json.data ?? [];
+    },
+    enabled: open && !!outletId && inCartIds.size > 0,
+    staleTime: 30_000,
+    retry: false,
+  });
+
+  const recommendations: (RecoItem | PublicMenuItem)[] =
+    recoItems && recoItems.length > 0
+      ? recoItems.filter((r) => !inCartIds.has(r.id))
+      : Array.from(menuItems.values())
+          .filter((item) => item.isAvailable && !inCartIds.has(item.id))
+          .slice(0, 3);
 
   const footer =
     lines.length === 0 ? undefined : (
