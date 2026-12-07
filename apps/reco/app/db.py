@@ -103,8 +103,8 @@ def load_active_rules(outlet_id: str) -> list[Rule]:
     with get_engine().connect() as conn:
         for row in conn.execute(sql, {"outlet_id": outlet_id}):
             rules.append(Rule(
-                antecedent=frozenset(row[0]),
-                consequent=row[1],
+                antecedent=frozenset(str(uid) for uid in row[0]),
+                consequent=str(row[1]),
                 support=float(row[2]),
                 confidence=float(row[3]),
                 lift=float(row[4]),
