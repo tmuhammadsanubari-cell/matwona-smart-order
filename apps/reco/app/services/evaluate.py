@@ -7,10 +7,10 @@ from __future__ import annotations
 
 import random
 from collections import Counter
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Sequence
 
-from app.services.miner import Rule, mine_rules, recommend_for_cart
+from app.services.miner import mine_rules, recommend_for_cart
 
 
 @dataclass
@@ -46,7 +46,9 @@ def evaluate(
     train = [b for _, b in sorted_baskets[:split]]
     holdout = [b for _, b in sorted_baskets[split:]]
 
-    rules = mine_rules(train, min_support=min_support, min_confidence=min_confidence, min_lift=min_lift)
+    rules = mine_rules(
+        train, min_support=min_support, min_confidence=min_confidence, min_lift=min_lift
+    )
 
     counter: Counter[str] = Counter(item for b in train for item in b)
     baseline_top = [item for item, _ in counter.most_common(k)]

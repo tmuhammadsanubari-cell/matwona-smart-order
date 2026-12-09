@@ -8,7 +8,6 @@ Skema dikelola Prisma di apps/api — jangan ALTER TABLE dari sini.
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
 from typing import Any
 
 from sqlalchemy import create_engine, text
@@ -82,7 +81,9 @@ def load_baskets_with_time(outlet_id: str, window_days: int = 180) -> list[tuple
     """)
     basket_map: dict[str, tuple[str, list[str]]] = {}
     with get_engine().connect() as conn:
-        for order_id, ts, item_id in conn.execute(sql, {"outlet_id": outlet_id, "days": window_days}):
+        for order_id, ts, item_id in conn.execute(
+            sql, {"outlet_id": outlet_id, "days": window_days}
+        ):
             if order_id not in basket_map:
                 basket_map[order_id] = (ts, [])
             basket_map[order_id][1].append(item_id)
@@ -102,26 +103,33 @@ def load_active_rules(outlet_id: str) -> list[Rule]:
     rules = []
     with get_engine().connect() as conn:
         for row in conn.execute(sql, {"outlet_id": outlet_id}):
-            rules.append(Rule(
-                antecedent=frozenset(str(uid) for uid in row[0]),
-                consequent=str(row[1]),
-                support=float(row[2]),
-                confidence=float(row[3]),
-                lift=float(row[4]),
-            ))
+            rules.append(
+                Rule(
+                    antecedent=frozenset(str(uid) for uid in row[0]),
+                    consequent=str(row[1]),
+                    support=float(row[2]),
+                    confidence=float(row[3]),
+                    lift=float(row[4]),
+                )
+            )
     return rules
 
 
-def load_popular_by_slot(outlet_id: str, window_days: int = 30, limit: int = 10) -> dict[str, list[str]]:
+def load_popular_by_slot(
+    outlet_id: str, window_days: int = 30, limit: int = 10
+) -> dict[str, list[str]]:
     """Muat item terpopuler per slot waktu (MORNING, LUNCH, AFTERNOON, DINNER)."""
     sql = text("""
         SELECT slot, menu_item_id::text
         FROM (
             SELECT
                 CASE
-                    WHEN EXTRACT(HOUR FROM o.created_at AT TIME ZONE 'Asia/Jakarta') BETWEEN 6  AND 10 THEN 'MORNING'
-                    WHEN EXTRACT(HOUR FROM o.created_at AT TIME ZONE 'Asia/Jakarta') BETWEEN 11 AND 14 THEN 'LUNCH'
-                    WHEN EXTRACT(HOUR FROM o.created_at AT TIME ZONE 'Asia/Jakarta') BETWEEN 15 AND 17 THEN 'AFTERNOON'
+                    WHEN EXTRACT(HOUR FROM o.created_at AT TIME ZONE 'Asia/Jakarta')
+                        BETWEEN 6 AND 10 THEN 'MORNING'
+                    WHEN EXTRACT(HOUR FROM o.created_at AT TIME ZONE 'Asia/Jakarta')
+                        BETWEEN 11 AND 14 THEN 'LUNCH'
+                    WHEN EXTRACT(HOUR FROM o.created_at AT TIME ZONE 'Asia/Jakarta')
+                        BETWEEN 15 AND 17 THEN 'AFTERNOON'
                     ELSE 'DINNER'
                 END AS slot,
                 oi.menu_item_id,
@@ -129,9 +137,12 @@ def load_popular_by_slot(outlet_id: str, window_days: int = 30, limit: int = 10)
                 ROW_NUMBER() OVER (
                     PARTITION BY
                         CASE
-                            WHEN EXTRACT(HOUR FROM o.created_at AT TIME ZONE 'Asia/Jakarta') BETWEEN 6  AND 10 THEN 'MORNING'
-                            WHEN EXTRACT(HOUR FROM o.created_at AT TIME ZONE 'Asia/Jakarta') BETWEEN 11 AND 14 THEN 'LUNCH'
-                            WHEN EXTRACT(HOUR FROM o.created_at AT TIME ZONE 'Asia/Jakarta') BETWEEN 15 AND 17 THEN 'AFTERNOON'
+                            WHEN EXTRACT(HOUR FROM o.created_at AT TIME ZONE 'Asia/Jakarta')
+                                BETWEEN 6 AND 10 THEN 'MORNING'
+                            WHEN EXTRACT(HOUR FROM o.created_at AT TIME ZONE 'Asia/Jakarta')
+                                BETWEEN 11 AND 14 THEN 'LUNCH'
+                            WHEN EXTRACT(HOUR FROM o.created_at AT TIME ZONE 'Asia/Jakarta')
+                                BETWEEN 15 AND 17 THEN 'AFTERNOON'
                             ELSE 'DINNER'
                         END
                     ORDER BY COUNT(*) DESC
@@ -149,7 +160,9 @@ def load_popular_by_slot(outlet_id: str, window_days: int = 30, limit: int = 10)
     """)
     result: dict[str, list[str]] = {"MORNING": [], "LUNCH": [], "AFTERNOON": [], "DINNER": []}
     with get_engine().connect() as conn:
-        for slot, item_id in conn.execute(sql, {"outlet_id": outlet_id, "days": window_days, "limit": limit}):
+        for slot, item_id in conn.execute(
+            sql, {"outlet_id": outlet_id, "days": window_days, "limit": limit}
+        ):
             result[slot].append(item_id)
     return result
 
@@ -169,7 +182,12 @@ def load_top_items(outlet_id: str, window_days: int = 30, limit: int = 10) -> li
         LIMIT  :limit
     """)
     with get_engine().connect() as conn:
-        return [row[0] for row in conn.execute(sql, {"outlet_id": outlet_id, "days": window_days, "limit": limit})]
+        return [
+            row[0]
+            for row in conn.execute(
+                sql, {"outlet_id": outlet_id, "days": window_days, "limit": limit}
+            )
+        ]
 
 
 def save_training_result(
@@ -184,13 +202,17 @@ def save_training_result(
     import json as _json
 
     with get_engine().begin() as conn:
-        conn.execute(text("""
+        conn.execute(
+            text("""
             UPDATE recommendation_rules
             SET    is_active = false
             WHERE  outlet_id = :outlet_id
-        """), {"outlet_id": uuid.UUID(outlet_id)})
+        """),
+            {"outlet_id": uuid.UUID(outlet_id)},
+        )
 
-        conn.execute(text("""
+        conn.execute(
+            text("""
             INSERT INTO recommendation_models
                 (model_version, outlet_id, transaction_count, rule_count,
                  params, metrics, duration_ms, created_at)
@@ -201,19 +223,22 @@ def save_training_result(
                 SET rule_count = EXCLUDED.rule_count,
                     metrics    = EXCLUDED.metrics,
                     duration_ms = EXCLUDED.duration_ms
-        """), {
-            "model_version": model_version,
-            "outlet_id": uuid.UUID(outlet_id),
-            "transaction_count": metrics.get("trainSize", 0) + metrics.get("holdoutSize", 0),
-            "rule_count": len(rules),
-            "params": _json.dumps(params or {}),
-            "metrics": _json.dumps(metrics),
-            "duration_ms": duration_ms,
-        })
+        """),
+            {
+                "model_version": model_version,
+                "outlet_id": uuid.UUID(outlet_id),
+                "transaction_count": metrics.get("trainSize", 0) + metrics.get("holdoutSize", 0),
+                "rule_count": len(rules),
+                "params": _json.dumps(params or {}),
+                "metrics": _json.dumps(metrics),
+                "duration_ms": duration_ms,
+            },
+        )
 
         for rule in rules:
             antecedent_uuids = [uuid.UUID(str(x)) for x in rule.antecedent]
-            conn.execute(text("""
+            conn.execute(
+                text("""
                 INSERT INTO recommendation_rules
                     (id, outlet_id, model_version, antecedent_item_ids, consequent_item_id,
                      support, confidence, lift, score, is_active, rule_type, created_at)
@@ -222,18 +247,20 @@ def save_training_result(
                      :support, :confidence, :lift, :score, true,
                      CAST(:rule_type AS "RecoRuleType"),
                      now())
-            """), {
-                "id": uuid.uuid4(),
-                "outlet_id": uuid.UUID(outlet_id),
-                "model_version": model_version,
-                "antecedent": antecedent_uuids,
-                "consequent": uuid.UUID(str(rule.consequent)),
-                "support": rule.support,
-                "confidence": rule.confidence,
-                "lift": rule.lift,
-                "score": round(rule.confidence * rule.lift, 4),
-                "rule_type": "ASSOCIATION",
-            })
+            """),
+                {
+                    "id": uuid.uuid4(),
+                    "outlet_id": uuid.UUID(outlet_id),
+                    "model_version": model_version,
+                    "antecedent": antecedent_uuids,
+                    "consequent": uuid.UUID(str(rule.consequent)),
+                    "support": rule.support,
+                    "confidence": rule.confidence,
+                    "lift": rule.lift,
+                    "score": round(rule.confidence * rule.lift, 4),
+                    "rule_type": "ASSOCIATION",
+                },
+            )
 
 
 def get_active_outlet_ids() -> list[str]:

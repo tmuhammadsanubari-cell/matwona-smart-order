@@ -11,7 +11,10 @@ from __future__ import annotations
 
 import argparse
 import uuid
-from datetime import timezone
+from datetime import UTC
+
+import pandas as pd
+from sqlalchemy import create_engine, text
 
 # Pemetaan nama item Olsera (lowercase) → nama di catalog DB (lowercase).
 # Diperlukan karena konvensi penamaan berbeda antara Olsera dan seed catalog.
@@ -52,9 +55,6 @@ OLSERA_TO_DB: dict[str, str] = {
     "mineral water": "air mineral",
 }
 
-import pandas as pd
-from sqlalchemy import create_engine, text
-
 
 def load_excel(path: str) -> pd.DataFrame:
     df = pd.read_excel(path)
@@ -66,10 +66,13 @@ def load_excel(path: str) -> pd.DataFrame:
 
 def build_item_map(engine, outlet_id: str) -> dict[str, str]:
     with engine.connect() as conn:
-        rows = conn.execute(text("""
+        rows = conn.execute(
+            text("""
             SELECT name, id::text FROM menu_items
             WHERE outlet_id = :oid AND is_archived = false
-        """), {"oid": outlet_id}).fetchall()
+        """),
+            {"oid": outlet_id},
+        ).fetchall()
     return {name.strip().lower(): item_id for name, item_id in rows}
 
 
@@ -81,7 +84,7 @@ def seed(engine, outlet_id: str, df: pd.DataFrame, item_map: dict[str, str]) -> 
         for order_no, group in orders:
             ts = group["order time"].iloc[0]
             if ts.tzinfo is None:
-                ts = ts.replace(tzinfo=timezone.utc)
+                ts = ts.replace(tzinfo=UTC)
 
             items = []
             for _, row in group.iterrows():
@@ -99,7 +102,8 @@ def seed(engine, outlet_id: str, df: pd.DataFrame, item_map: dict[str, str]) -> 
             subtotal = sum(qty * price for _, _, qty, price in items)
             order_code = f"OLS-{str(order_no)[-8:]}"
 
-            result = conn.execute(text("""
+            result = conn.execute(
+                text("""
                 INSERT INTO orders (
                     id, order_code, outlet_id, table_id, customer_name,
                     status, payment_method, payment_status,
@@ -113,9 +117,15 @@ def seed(engine, outlet_id: str, df: pd.DataFrame, item_map: dict[str, str]) -> 
                 )
                 ON CONFLICT (order_code) DO NOTHING
                 RETURNING id
-            """), {"id": uuid.UUID(order_id), "code": order_code,
-                   "outlet_id": uuid.UUID(outlet_id),
-                   "subtotal": subtotal, "ts": ts})
+            """),
+                {
+                    "id": uuid.UUID(order_id),
+                    "code": order_code,
+                    "outlet_id": uuid.UUID(outlet_id),
+                    "subtotal": subtotal,
+                    "ts": ts,
+                },
+            )
 
             row_returned = result.fetchone()
             if not row_returned:
@@ -125,7 +135,8 @@ def seed(engine, outlet_id: str, df: pd.DataFrame, item_map: dict[str, str]) -> 
             actual_order_id = str(row_returned[0])
 
             for item_id, name, qty, price in items:
-                conn.execute(text("""
+                conn.execute(
+                    text("""
                     INSERT INTO order_items (
                         id, order_id, menu_item_id, item_name_snapshot,
                         quantity, unit_price, discount_amount, line_total, created_at
@@ -133,9 +144,18 @@ def seed(engine, outlet_id: str, df: pd.DataFrame, item_map: dict[str, str]) -> 
                         :id, :order_id, :item_id, :name,
                         :qty, :price, 0, :total, :ts
                     )
-                """), {"id": uuid.UUID(str(uuid.uuid4())), "order_id": uuid.UUID(actual_order_id),
-                       "item_id": uuid.UUID(item_id), "name": name,
-                       "qty": qty, "price": price, "total": qty * price, "ts": ts})
+                """),
+                    {
+                        "id": uuid.UUID(str(uuid.uuid4())),
+                        "order_id": uuid.UUID(actual_order_id),
+                        "item_id": uuid.UUID(item_id),
+                        "name": name,
+                        "qty": qty,
+                        "price": price,
+                        "total": qty * price,
+                        "ts": ts,
+                    },
+                )
             inserted += 1
 
     return inserted, skipped
@@ -149,12 +169,14 @@ def main() -> None:
     args = parser.parse_args()
 
     from app.config import settings
+
     db_url = args.db_url or settings.reco_database_url
     engine = create_engine(db_url, pool_pre_ping=True)
 
     with engine.connect() as conn:
-        row = conn.execute(text("SELECT id::text FROM outlets WHERE slug = :slug"),
-                           {"slug": args.outlet_slug}).fetchone()
+        row = conn.execute(
+            text("SELECT id::text FROM outlets WHERE slug = :slug"), {"slug": args.outlet_slug}
+        ).fetchone()
         if not row:
             raise SystemExit(f"Outlet '{args.outlet_slug}' tidak ditemukan.")
         outlet_id = row[0]

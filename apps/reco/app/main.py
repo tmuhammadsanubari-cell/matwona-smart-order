@@ -22,6 +22,7 @@ def require_internal_key(x_internal_key: str = Header(default="")) -> None:
 def _load_cache(outlet_id: str) -> tuple[list[Rule], dict[str, list[str]]]:
     if outlet_id not in _cache:
         from app.db import load_active_rules, load_popular_by_slot, load_top_items
+
         rules = load_active_rules(outlet_id)
         popular = load_popular_by_slot(outlet_id)
         if not any(popular.values()):
@@ -40,7 +41,9 @@ def _retrain_outlet(outlet_id: str) -> int:
     now = datetime.now(tz=WIB)
     model_version = f"fpg-{now.strftime('%Y%m%d-%H%M')}"
 
-    timed_baskets = load_baskets_with_time(outlet_id, window_days=settings.reco_training_window_days)
+    timed_baskets = load_baskets_with_time(
+        outlet_id, window_days=settings.reco_training_window_days
+    )
     if len(timed_baskets) < 10:
         return 0
 
@@ -52,7 +55,10 @@ def _retrain_outlet(outlet_id: str) -> int:
         min_lift=settings.reco_min_lift,
     )
     train_baskets = [
-        b for _, b in sorted(timed_baskets, key=lambda x: x[0])[: int(len(timed_baskets) * (1 - settings.reco_holdout_ratio))]
+        b
+        for _, b in sorted(timed_baskets, key=lambda x: x[0])[
+            : int(len(timed_baskets) * (1 - settings.reco_holdout_ratio))
+        ]
     ]
     rules = mine_rules(
         train_baskets,
@@ -87,6 +93,7 @@ def _scheduled_refresh() -> None:
 def _scheduled_retrain() -> None:
     """Retrain semua outlet aktif setiap hari jam 03:00 WIB."""
     from app.db import get_active_outlet_ids
+
     try:
         for outlet_id in get_active_outlet_ids():
             try:
@@ -141,24 +148,28 @@ def recommend(outlet_id: str, cart_item_ids: str = "", limit: int = 3) -> dict:
     recos = []
     if cart and rules:
         for consequent, rule in recommend_for_cart(rules, cart=cart, limit=limit):
-            recos.append({
-                "menu_item_id": consequent,
-                "source": "CART_ASSOCIATION",
-                "score": round(rule.score, 3),
-                "confidence": round(rule.confidence, 3),
-                "lift": round(rule.lift, 3),
-            })
+            recos.append(
+                {
+                    "menu_item_id": consequent,
+                    "source": "CART_ASSOCIATION",
+                    "score": round(rule.score, 3),
+                    "confidence": round(rule.confidence, 3),
+                    "lift": round(rule.lift, 3),
+                }
+            )
 
     if len(recos) < limit:
         slot_items = popular.get(current_slot, popular.get("LUNCH", []))
         for item_id in slot_items:
             if item_id not in cart and not any(r["menu_item_id"] == item_id for r in recos):
-                recos.append({
-                    "menu_item_id": item_id,
-                    "source": "POPULAR_NOW",
-                    "time_slot": current_slot,
-                    "score": 1.0,
-                })
+                recos.append(
+                    {
+                        "menu_item_id": item_id,
+                        "source": "POPULAR_NOW",
+                        "time_slot": current_slot,
+                        "score": 1.0,
+                    }
+                )
             if len(recos) >= limit:
                 break
 
@@ -177,9 +188,13 @@ def train(outlet_id: str) -> dict:
     """Training ulang FP-Growth dari data transaksi DB, simpan rule aktif."""
     from app.db import load_baskets_with_time
 
-    timed_baskets = load_baskets_with_time(outlet_id, window_days=settings.reco_training_window_days)
+    timed_baskets = load_baskets_with_time(
+        outlet_id, window_days=settings.reco_training_window_days
+    )
     if len(timed_baskets) < 10:
-        raise HTTPException(status_code=422, detail="Data transaksi tidak cukup untuk training (min. 10 basket).")
+        raise HTTPException(
+            status_code=422, detail="Data transaksi tidak cukup untuk training (min. 10 basket)."
+        )
 
     n_rules = _retrain_outlet(outlet_id)
 

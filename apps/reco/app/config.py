@@ -10,7 +10,9 @@ class Settings(BaseSettings):
 
     model_config = SettingsConfigDict(env_file=(ROOT_ENV, ".env"), extra="ignore")
 
-    reco_database_url: str = "postgresql+psycopg://matwona:matwona@localhost:5432/matwona_smart_order"
+    reco_database_url: str = (
+        "postgresql+psycopg://matwona:matwona@localhost:5432/matwona_smart_order"
+    )
     reco_internal_key: str = "dev-internal-key"
     reco_min_support: float = 0.02
     reco_min_confidence: float = 0.25

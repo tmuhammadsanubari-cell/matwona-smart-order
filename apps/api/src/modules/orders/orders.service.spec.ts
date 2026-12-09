@@ -100,10 +100,6 @@ function setup() {
       findMany: vi.fn().mockResolvedValue([]),
     },
     order: { findUnique: vi.fn().mockResolvedValue(null) },
-    menuItem: { findMany: vi.fn().mockResolvedValue([
-      { id: TUNA, name: 'Tuna Sambal Matah', price: 45000, stock: 10, isAvailable: true, isArchived: false },
-    ]) },
-    promo: { findMany: vi.fn().mockResolvedValue([]) },
     $transaction: vi.fn(async (fn: (t: typeof tx) => unknown) => fn(tx)),
   };
   const tables = { resolveToken: vi.fn().mockResolvedValue({ table: TABLE, outlet: OUTLET }) };
