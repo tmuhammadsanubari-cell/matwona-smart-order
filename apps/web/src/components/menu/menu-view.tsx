@@ -10,13 +10,13 @@ import { filterMenu, photoTonesByItem } from '@/lib/menu';
 import { buildMenuDisplayEntries } from '@/lib/menu-groups';
 import { activeOrderForTable, type PlacedOrder } from '@/lib/placed-orders';
 import { loadCartForTable, summarizeCart, useCart } from '@/stores/cart';
-import { CategoryTabs } from './category-tabs';
 import { ActivePromos } from './active-promos';
-import { isUuid, RecommendationPanel } from './recommendation-panel';
+import { CategoryTabs } from './category-tabs';
 import { MenuDetailSheet } from './menu-detail-sheet';
 import { MenuGroupCard } from './menu-group-card';
 import { MenuItemCard } from './menu-item-card';
 import { MenuVariantSheet, type MenuVariantGroupSelection } from './menu-variant-sheet';
+import { isUuid, RecommendationPanel } from './recommendation-panel';
 
 export interface MenuViewProps {
   token: string;
@@ -171,7 +171,7 @@ export function MenuView({ token, tableLabel, menu }: MenuViewProps) {
           <>
             <ActivePromos slug={menu.outlet.slug} compact />
 
-            {cartReady && !query && isUuid(menu.outlet.id) && (
+            {cartReady && isUuid(menu.outlet.id) && (
               <RecommendationPanel
                 outletId={menu.outlet.id}
                 tableToken={token}

@@ -1,4 +1,15 @@
-import { Body, Controller, Get, Inject, Post, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  DefaultValuePipe,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Inject,
+  ParseIntPipe,
+  Post,
+  Query,
+} from '@nestjs/common';
 import {
   recommendationEventBatchSchema,
   type ApiSuccess,
@@ -41,6 +52,24 @@ export class RecommendationsController {
   async getModelStatus(@CurrentUser() user: AuthUser): Promise<ApiSuccess<unknown>> {
     const status = await this.recoService.getModelStatus(user.outletId);
     return { success: true, data: status };
+  }
+
+  @Roles('ADMIN')
+  @Get('performance')
+  async getPerformance(
+    @CurrentUser() user: AuthUser,
+    @Query('days', new DefaultValuePipe(7), ParseIntPipe) days: number,
+  ): Promise<ApiSuccess<unknown>> {
+    const stats = await this.recoService.getPerformanceStats(user.outletId, days);
+    return { success: true, data: stats };
+  }
+
+  @Roles('ADMIN')
+  @Post('retrain')
+  @HttpCode(HttpStatus.OK)
+  async retrain(@CurrentUser() user: AuthUser): Promise<ApiSuccess<{ triggered: boolean; message: string }>> {
+    const result = await this.recoService.triggerRetrain(user.outletId);
+    return { success: true, data: result };
   }
 
   @Public()

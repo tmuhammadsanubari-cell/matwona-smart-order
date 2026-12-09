@@ -132,6 +132,77 @@ export class RecommendationsService {
     };
   }
 
+  async getPerformanceStats(outletId: string, days = 7) {
+    const since = new Date();
+    since.setDate(since.getDate() - days);
+
+    const [impressions, addToCarts, cartAssocImpressions, popularImpressions] = await Promise.all([
+      this.prisma.recommendationEvent.count({
+        where: { outletId, eventType: RecoEventType.IMPRESSION, createdAt: { gte: since } },
+      }),
+      this.prisma.recommendationEvent.count({
+        where: { outletId, eventType: RecoEventType.ADD_TO_CART, createdAt: { gte: since } },
+      }),
+      this.prisma.recommendationEvent.count({
+        where: { outletId, eventType: RecoEventType.IMPRESSION, source: RecoSource.CART_ASSOCIATION, createdAt: { gte: since } },
+      }),
+      this.prisma.recommendationEvent.count({
+        where: { outletId, eventType: RecoEventType.IMPRESSION, source: RecoSource.POPULAR_NOW, createdAt: { gte: since } },
+      }),
+    ]);
+
+    const ctr = impressions > 0 ? Math.round((addToCarts / impressions) * 1000) / 10 : 0;
+
+    // Top items yang paling sering ditambahkan dari rekomendasi
+    const topAdded = await this.prisma.recommendationEvent.groupBy({
+      by: ['menuItemId'],
+      where: { outletId, eventType: RecoEventType.ADD_TO_CART, createdAt: { gte: since } },
+      _count: { menuItemId: true },
+      orderBy: { _count: { menuItemId: 'desc' } },
+      take: 5,
+    });
+
+    const topItemIds = topAdded.map((r) => r.menuItemId);
+    const topItems = topItemIds.length > 0
+      ? await this.prisma.menuItem.findMany({ where: { id: { in: topItemIds } }, select: { id: true, name: true } })
+      : [];
+    const nameMap = new Map(topItems.map((i) => [i.id, i.name]));
+
+    return {
+      periodDays: days,
+      impressions,
+      addToCarts,
+      ctr,
+      cartAssocImpressions,
+      popularImpressions,
+      topAddedItems: topAdded.map((r) => ({ name: nameMap.get(r.menuItemId) ?? r.menuItemId, count: r._count.menuItemId })),
+    };
+  }
+
+  async triggerRetrain(outletId: string): Promise<{ triggered: boolean; message: string }> {
+    const recoUrl = this.config.get<string>('RECO_SERVICE_URL', 'http://localhost:8000');
+    const internalKey = this.config.get<string>('RECO_INTERNAL_KEY', '');
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (internalKey) headers['X-Internal-Key'] = internalKey;
+
+    try {
+      const qp = new URLSearchParams({ outlet_id: outletId });
+      const resp = await fetch(`${recoUrl}/internal/train?${qp.toString()}`, {
+        method: 'POST',
+        headers,
+        signal: AbortSignal.timeout(60_000),
+      });
+      if (!resp.ok) {
+        const text = await resp.text().catch(() => '');
+        return { triggered: false, message: `Reco service error ${resp.status}: ${text}` };
+      }
+      const data = (await resp.json()) as { rules_count?: number };
+      return { triggered: true, message: `Model berhasil dilatih ulang. ${data.rules_count ?? 0} aturan aktif.` };
+    } catch {
+      return { triggered: false, message: 'Reco service tidak dapat dijangkau. Coba lagi nanti.' };
+    }
+  }
+
   async getRecommendations(outletId: string, currentItemIds: string[]): Promise<RecommendationItemDto[]> {
     const recoUrl = this.config.get<string>('RECO_SERVICE_URL', 'http://localhost:8000');
     const internalKey = this.config.get<string>('RECO_INTERNAL_KEY', '');
@@ -139,22 +210,27 @@ export class RecommendationsService {
 
     // 1. Coba hubungi AI/ML microservice (FastAPI) dengan timeout 300 ms (NFR-004, NFR-020)
     try {
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      const headers: Record<string, string> = {};
       if (internalKey) {
         headers['X-Internal-Key'] = internalKey;
       }
 
-      const resp = await fetch(`${recoUrl}/internal/recommend`, {
-        method: 'POST',
+      const qp = new URLSearchParams({ outlet_id: outletId, cart_item_ids: currentItemIds.join(',') });
+      const resp = await fetch(`${recoUrl}/internal/recommend?${qp.toString()}`, {
+        method: 'GET',
         headers,
-        body: JSON.stringify({ item_ids: currentItemIds }),
         signal: AbortSignal.timeout(timeoutMs),
       });
 
       if (resp.ok) {
-        const data = (await resp.json()) as { recommendations?: Array<{ item_id: string; score: number }> };
-        if (data.recommendations?.length) {
-          const recIds = data.recommendations.map((r) => r.item_id).filter((id) => !currentItemIds.includes(id));
+        const data = (await resp.json()) as {
+          success?: boolean;
+          data?: { slot?: string; recommendations?: Array<{ menu_item_id: string; source: string; score: number }> };
+        };
+        const recs = data.data?.recommendations ?? [];
+        if (recs.length) {
+          const sourceMap = new Map(recs.map((r) => [r.menu_item_id, r.source]));
+          const recIds = recs.map((r) => r.menu_item_id).filter((id) => !currentItemIds.includes(id));
           const items = await this.prisma.menuItem.findMany({
             where: { id: { in: recIds }, isAvailable: true, isArchived: false },
           });
@@ -164,7 +240,9 @@ export class RecommendationsService {
               name: item.name,
               price: item.price,
               imageUrl: item.imageUrl,
-              reason: 'Sering dipesan bersamaan (AI Reco)',
+              reason: sourceMap.get(item.id) === 'POPULAR_NOW'
+                ? 'Populer sekarang'
+                : 'Sering dipesan bersamaan (AI Reco)',
             }));
           }
         }

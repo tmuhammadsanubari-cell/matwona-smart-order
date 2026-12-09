@@ -3,11 +3,11 @@
 import Link from 'next/link';
 import { formatRupiah } from 'shared';
 import type { PublicMenuItem } from 'shared';
+import { isUuid, RecommendationPanel } from '@/components/menu/recommendation-panel';
 import { BottomSheet, Button, buttonClassName, Card, EmptyState, type PhotoTone } from '@/components/ui';
 import { useOrderPricePreview } from '@/lib/order-price-preview';
 import { summarizeCart, useCart } from '@/stores/cart';
 import { CartLineRow } from './cart-line-row';
-import { isUuid, RecommendationPanel } from '@/components/menu/recommendation-panel';
 
 export interface CartSheetProps {
   open: boolean;
@@ -32,7 +32,16 @@ function AlertIcon() {
 }
 
 /** Keranjang sebagai bottom sheet dengan total yang selalu terlihat (FR-003, PRD 4.9; isi mengikuti desain C3). */
-export function CartSheet({ open, onClose, tableLabel, outletId, tableToken, menuItems, photoTones, checkoutHref }: CartSheetProps) {
+export function CartSheet({
+  open,
+  onClose,
+  tableLabel,
+  outletId,
+  tableToken,
+  menuItems,
+  photoTones,
+  checkoutHref,
+}: CartSheetProps) {
   const lines = useCart((s) => s.lines);
   const setQuantity = useCart((s) => s.setQuantity);
   const setNote = useCart((s) => s.setNote);
@@ -114,14 +123,16 @@ export function CartSheet({ open, onClose, tableLabel, outletId, tableToken, men
             </ul>
           </Card>
 
-          {isUuid(outletId) && <RecommendationPanel
-            outletId={outletId}
-            tableToken={tableToken}
-            currentItemIds={lines.map((line) => line.menuItemId)}
-            menuItems={menuItems}
-            source="CART_ASSOCIATION"
-            enabled={open}
-          />}
+          {isUuid(outletId) && (
+            <RecommendationPanel
+              outletId={outletId}
+              tableToken={tableToken}
+              currentItemIds={lines.map((line) => line.menuItemId)}
+              menuItems={menuItems}
+              source="CART_ASSOCIATION"
+              enabled={open}
+            />
+          )}
         </div>
       )}
     </BottomSheet>
