@@ -1,5 +1,6 @@
 import type { OrderStatus, PaymentStatus } from '../enums.js';
 import type { StaffOrderDto } from './order.schema.js';
+import type { SplitPrintTicket } from './outlet.schema.js';
 
 // Sumber: PRD 4.3 "Event WebSocket" (namespace /realtime) & 4.4.
 
@@ -39,5 +40,21 @@ export interface PaymentUpdatedEvent {
 export interface StockReminderEvent {
   message: string;
   lowStockItems: Array<{ id: string; name: string; stock: number | null }>;
+  triggeredAt: string;
+}
+
+export type PrintTicketTrigger = 'AUTO_PAID' | 'AUTO_CONFIRMED' | 'MANUAL' | 'TEST';
+
+export interface PrintableStationTicket extends SplitPrintTicket {
+  /** Payload biner ESC/POS ter-encode base64 untuk agen cetak lokal (FR-024, S3-20). */
+  escPosBase64: string;
+}
+
+/** `print.tickets` → room kasir & agen cetak lokal. Dipancarkan otomatis saat lunas/dikonfirmasi atau cetak manual. */
+export interface PrintTicketsEvent {
+  orderId: string;
+  orderCode: string;
+  trigger: PrintTicketTrigger;
+  tickets: PrintableStationTicket[];
   triggeredAt: string;
 }

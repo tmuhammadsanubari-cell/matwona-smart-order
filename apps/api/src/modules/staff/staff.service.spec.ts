@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { ErrorCode } from 'shared';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { StaffService } from './staff.service.js';
 import { AppException } from '../../common/app.exception.js';
@@ -12,6 +13,7 @@ describe('StaffService', () => {
   const targetUserId = '33333333-3333-3333-3333-333333333333';
 
   beforeEach(() => {
+    process.env.BCRYPT_COST = '4';
     mockPrisma = {
       user: {
         findMany: vi.fn(),
@@ -72,6 +74,20 @@ describe('StaffService', () => {
       expect(created.id).toBe(targetUserId);
       expect(created.name).toBe('Kasir Baru');
     });
+
+    it.each(['12', 'abcd', '1234567'])('rejects invalid attendance PIN on create (%s)', async (pin) => {
+      mockPrisma.user.findUnique.mockResolvedValue(null);
+
+      await expect(
+        service.create(outletId, {
+          name: 'Kasir Baru',
+          email: 'kasir.pin@matwona.id',
+          role: 'CASHIER',
+          pin,
+        }),
+      ).rejects.toMatchObject({ code: ErrorCode.VALIDATION_ERROR });
+      expect(mockPrisma.user.create).not.toHaveBeenCalled();
+    });
   });
 
   describe('toggleActive', () => {
@@ -122,6 +138,47 @@ describe('StaffService', () => {
       expect(res.message).toBe('Password staf berhasil direset.');
       expect(mockPrisma.user.update).toHaveBeenCalled();
       expect(mockPrisma.refreshToken.deleteMany).toHaveBeenCalledWith({ where: { userId: targetUserId } });
+    });
+  });
+
+  describe('setPin', () => {
+    it.each(['12', 'abcd', '1234567'])('rejects invalid PIN format (%s)', async (pin) => {
+      await expect(service.setPin(outletId, targetUserId, pin)).rejects.toMatchObject({
+        code: ErrorCode.VALIDATION_ERROR,
+      });
+      expect(mockPrisma.user.update).not.toHaveBeenCalled();
+    });
+
+    it('throws NOT_FOUND if staff not in outlet', async () => {
+      mockPrisma.user.findFirst.mockResolvedValue(null);
+      await expect(service.setPin(outletId, targetUserId, '1234')).rejects.toMatchObject({
+        code: ErrorCode.NOT_FOUND,
+      });
+    });
+
+    it('hashes valid 4–6 digit PIN and returns hasPin: true', async () => {
+      mockPrisma.user.findFirst.mockResolvedValue({ id: targetUserId, outletId });
+      mockPrisma.user.update.mockImplementation(({ data }: { data: any }) =>
+        Promise.resolve({
+          id: targetUserId,
+          name: 'Kasir Satu',
+          email: 'kasir1@matwona.id',
+          role: 'CASHIER',
+          isActive: true,
+          pinHash: data.pinHash,
+          lastLoginAt: null,
+          createdAt: new Date(),
+        }),
+      );
+
+      const updated = await service.setPin(outletId, targetUserId, '482910');
+      expect(updated.hasPin).toBe(true);
+      expect(mockPrisma.user.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: targetUserId },
+          data: { pinHash: expect.stringMatching(/^\$2[ab]\$04\$/) },
+        }),
+      );
     });
   });
 

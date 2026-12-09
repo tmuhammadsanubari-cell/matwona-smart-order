@@ -76,9 +76,29 @@ function setup() {
     },
     promo: {
       findMany: vi.fn().mockResolvedValue([]),
+      updateMany: vi.fn().mockResolvedValue({ count: 1 }),
     },
   };
   const prisma = {
+    outlet: {
+      findUnique: vi.fn().mockResolvedValue({
+        name: 'Matwona',
+        qrisEnabled: true,
+        serviceMode: 'TABLE_SERVICE',
+        telegramBotToken: null,
+        telegramChatId: null,
+        whatsappWebhookUrl: null,
+      }),
+    },
+    menuItem: {
+      findMany: vi.fn().mockResolvedValue([
+        { id: TUNA, name: 'Tuna Sambal Matah', price: 45000, stock: 10, isAvailable: true, isArchived: false },
+        { id: ESTEH, name: 'Es Teh Serai', price: 8000, stock: null, isAvailable: true, isArchived: false },
+      ]),
+    },
+    promo: {
+      findMany: vi.fn().mockResolvedValue([]),
+    },
     order: { findUnique: vi.fn().mockResolvedValue(null) },
     $transaction: vi.fn(async (fn: (t: typeof tx) => unknown) => fn(tx)),
   };
@@ -198,6 +218,45 @@ describe('OrdersService.create (FR-004, FR-006)', () => {
     await expectAppError(service.create(input(), CTX), ErrorCode.INVALID_TABLE_TOKEN);
     expect(prisma.order.findUnique).not.toHaveBeenCalled();
   });
+
+  it('menolak pembayaran QRIS ketika qrisEnabled outlet adalah false (QA #103, S3-11)', async () => {
+    const { service, prisma } = setup();
+    prisma.outlet.findUnique.mockResolvedValue({
+      name: 'Matwona',
+      qrisEnabled: false,
+      serviceMode: 'SELF_PICKUP_PAGER',
+      telegramBotToken: null,
+      telegramChatId: null,
+      whatsappWebhookUrl: null,
+    });
+    await expectAppError(service.create(input({ paymentMethod: 'QRIS' }), CTX), ErrorCode.VALIDATION_ERROR);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('mengunci baris promo berkuota (FOR UPDATE) dan menolak PRICE_CHANGED bila kuota habis saat race (QA #109, S3-17)', async () => {
+    const { service, tx } = setup();
+    const cappedPromo = {
+      id: '00000000-0000-4000-8000-000000000099',
+      title: 'Promo Terbatas',
+      discountType: 'NOMINAL' as const,
+      discountValue: 5000,
+      minPurchase: 0,
+      activeDays: [],
+      maxQuantity: 100,
+      usedQuantity: 98,
+      items: [{ menuItemId: TUNA }],
+    };
+    tx.promo.findMany.mockResolvedValue([cappedPromo]);
+    tx.promo.updateMany.mockResolvedValue({ count: 0 });
+
+    await expectAppError(service.create(input(), CTX), ErrorCode.PRICE_CHANGED);
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(2); // menu_items + promos FOR UPDATE
+    expect(tx.promo.updateMany).toHaveBeenCalledWith({
+      where: { id: cappedPromo.id, usedQuantity: { lte: 98 } },
+      data: { usedQuantity: { increment: 2 } },
+    });
+    expect(tx.order.create).not.toHaveBeenCalled();
+  });
 });
 
 describe('OrdersService.getForTable (FR-007)', () => {
@@ -217,5 +276,37 @@ describe('OrdersService.getForTable (FR-007)', () => {
     Object.assign(prisma.order, { findFirst: vi.fn().mockResolvedValue(null) });
     await expectAppError(service.getForTable('MTW-261105-0001', 'token'), ErrorCode.NOT_FOUND);
     await expectAppError(service.getForTable('bukan-kode', 'token'), ErrorCode.NOT_FOUND);
+  });
+});
+
+describe('OrdersService.preview (FR-004, FR-020)', () => {
+  it('menghitung pratinjau diskon promo tanpa menulis ke DB atau menghitung rate limit', async () => {
+    const { service, prisma, rateLimit } = setup();
+    prisma.promo.findMany.mockResolvedValue([
+      {
+        id: 'promo-1',
+        title: 'Diskon 10% Tuna',
+        discountType: 'PERCENT',
+        discountValue: 10,
+        minPurchase: 0,
+        activeDays: [],
+        maxQuantity: 10,
+        usedQuantity: 0,
+        items: [{ menuItemId: TUNA }],
+      },
+    ]);
+
+    const res = await service.preview(
+      { items: [{ menuItemId: TUNA, quantity: 2, fromRecommendation: false }] },
+      'token',
+      new Date('2026-12-09T10:00:00Z'),
+    );
+
+    expect(res.subtotalAmount).toBe(90000);
+    expect(res.discountAmount).toBe(9000);
+    expect(res.totalAmount).toBe(81000);
+    expect(res.lines[0]).toMatchObject({ promoId: 'promo-1', promoTitle: 'Diskon 10% Tuna', discountedQuantity: 2 });
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(rateLimit.hit).not.toHaveBeenCalled();
   });
 });

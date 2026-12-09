@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { DEFAULT_PRINTER_STATIONS } from 'shared';
-import { buildSplitTickets, encodeEscPosTicket, type OrderWithStationItems } from './print.service.js';
+import type { PrismaService } from '../../prisma/prisma.service.js';
+import type { RealtimeService } from '../realtime/realtime.service.js';
+import { buildSplitTickets, encodeEscPosTicket, PrintService, type OrderWithStationItems } from './print.service.js';
 
 describe('PrintService (Split Print Station)', () => {
   const sampleOrder = {
@@ -99,5 +101,121 @@ describe('PrintService (Split Print Station)', () => {
     expect(buf.subarray(0, 2)).toEqual(Buffer.from([0x1b, 0x40]));
     expect(buf.subarray(buf.length - 4)).toEqual(Buffer.from([0x1d, 0x56, 0x42, 0x00]));
     expect(buf.toString('ascii')).toContain('MTW-261126-0001');
+  });
+
+  it('menyertakan pagerNumber di tiket kasir, dapur, dan header ESC/POS (S3-19)', () => {
+    const withPager = { ...sampleOrder, pagerNumber: 'P-12' } as unknown as OrderWithStationItems;
+    const tickets = buildSplitTickets(
+      withPager,
+      DEFAULT_PRINTER_STATIONS,
+      'Matwona',
+      'Jl. Matwona No. 12',
+      'SELF_PICKUP_PAGER',
+    );
+    expect(tickets[0]?.pagerNumber).toBe('P-12');
+    expect(tickets[0]?.plainText).toContain('Pager  : P-12');
+    expect(tickets[1]?.pagerNumber).toBe('P-12');
+    expect(tickets[1]?.plainText).toContain('PAGER  : P-12');
+
+    const esc = encodeEscPosTicket(tickets[1]!).toString('ascii');
+    expect(esc).toContain('MEJA 3 | PAGER P-12');
+  });
+
+  it('memblokir IP publik/metadata/loopback dan port selain 9100 untuk printer NETWORK_LAN (QA #105, S3-13)', async () => {
+    const badStations = [
+      { id: 'cashier', name: 'Kasir', type: 'BROWSER', isActive: true },
+      { id: 'kitchen', name: 'Dapur', type: 'NETWORK_LAN', host: '169.254.169.254', port: 9100, isActive: true },
+      { id: 'bar', name: 'Bar', type: 'NETWORK_LAN', host: '192.168.1.50', port: 22, isActive: true },
+      { id: 'pub', name: 'Publik', type: 'NETWORK_LAN', host: '8.8.8.8', port: 9100, isActive: true },
+      { id: 'loop', name: 'Loopback', type: 'NETWORK_LAN', host: '127.0.0.1', port: 9100, isActive: true },
+    ];
+    const prisma = {
+      outlet: {
+        findUniqueOrThrow: vi.fn().mockResolvedValue({
+          id: 'out-1',
+          name: 'Matwona',
+          address: 'Jl. Matwona No. 12',
+          serviceMode: 'SELF_PICKUP_PAGER',
+          printerStations: badStations,
+        }),
+      },
+      order: {
+        findFirst: vi.fn().mockResolvedValue(sampleOrder),
+      },
+    };
+    const svc = new PrintService(prisma as unknown as PrismaService);
+    const sendSpy = vi.spyOn(svc, 'sendToLanPrinter');
+
+    const results = await svc.printOrder('out-1', 'ord-1', undefined, 'direct');
+    const kitchenRes = results.find((r) => r.stationId === 'kitchen');
+    const barRes = results.find((r) => r.stationId === 'bar');
+    expect(kitchenRes?.success).toBe(false);
+    expect(kitchenRes?.message).toMatch(/LAN privat/);
+    expect(barRes?.success).toBe(false);
+    expect(barRes?.message).toMatch(/9100/);
+
+    expect((await svc.testPrinter('out-1', 'pub')).success).toBe(false);
+    expect((await svc.testPrinter('out-1', 'loop')).success).toBe(false);
+    expect(sendSpy).not.toHaveBeenCalled();
+  });
+
+  it('memancarkan event print.tickets berisi escPosBase64 pada mode agent dan dispatchAutoPrint (S3-20, S3-21)', async () => {
+    const lanStations = [
+      { id: 'cashier', name: 'Kasir', type: 'BROWSER', isActive: true },
+      { id: 'kitchen', name: 'Dapur', type: 'NETWORK_LAN', host: '192.168.1.20', port: 9100, isActive: true },
+      { id: 'bar', name: 'Bar', type: 'NETWORK_LAN', host: '10.0.0.15', port: 9100, isActive: true },
+    ];
+    const prisma = {
+      outlet: {
+        findUniqueOrThrow: vi.fn().mockResolvedValue({
+          id: 'out-1',
+          name: 'Matwona',
+          address: 'Jl. Matwona No. 12',
+          serviceMode: 'SELF_PICKUP_PAGER',
+          printerStations: lanStations,
+        }),
+      },
+      order: { findFirst: vi.fn().mockResolvedValue(sampleOrder) },
+    };
+    const realtime = { printTickets: vi.fn() };
+    const svc = new PrintService(
+      prisma as unknown as PrismaService,
+      realtime as unknown as RealtimeService,
+    );
+    const sendSpy = vi.spyOn(svc, 'sendToLanPrinter');
+
+    const results = await svc.printOrder('out-1', 'ord-1', undefined, 'agent');
+    expect(results.find((r) => r.stationId === 'kitchen')).toMatchObject({
+      success: true,
+      dispatchedVia: 'PRINT_AGENT',
+    });
+    expect(sendSpy).not.toHaveBeenCalled();
+    expect(realtime.printTickets).toHaveBeenCalledWith(
+      'out-1',
+      expect.objectContaining({
+        orderId: 'ord-1',
+        orderCode: 'MTW-261126-0001',
+        trigger: 'MANUAL',
+        tickets: expect.arrayContaining([
+          expect.objectContaining({
+            stationId: 'kitchen',
+            escPosBase64: expect.any(String),
+          }),
+        ]),
+      }),
+    );
+
+    realtime.printTickets.mockClear();
+    await svc.dispatchAutoPrint('out-1', 'ord-1', 'AUTO_PAID');
+    expect(realtime.printTickets).toHaveBeenCalledWith(
+      'out-1',
+      expect.objectContaining({
+        orderId: 'ord-1',
+        trigger: 'AUTO_PAID',
+      }),
+    );
+    const emitted = realtime.printTickets.mock.calls[0]![1];
+    const decoded = Buffer.from(emitted.tickets[1].escPosBase64, 'base64');
+    expect(decoded.subarray(0, 2)).toEqual(Buffer.from([0x1b, 0x40]));
   });
 });

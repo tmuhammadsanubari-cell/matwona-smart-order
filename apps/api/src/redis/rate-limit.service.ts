@@ -22,6 +22,18 @@ export class RateLimitService {
     return count <= limit;
   }
 
+  /** Baca jumlah hit aktif pada `key` tanpa menambah counter. */
+  async getCount(key: string): Promise<number> {
+    const fromRedis = this.cache.getCounter ? await this.cache.getCounter(key) : null;
+    if (fromRedis !== null) return fromRedis;
+    const current = this.memory.get(key);
+    if (!current || current.resetAt <= Date.now()) {
+      this.memory.delete(key);
+      return 0;
+    }
+    return current.count;
+  }
+
   async reset(key: string): Promise<void> {
     this.memory.delete(key);
     await this.cache.del(key);

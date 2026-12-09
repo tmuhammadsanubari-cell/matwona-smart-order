@@ -4,6 +4,7 @@ import { AppException } from '../../common/app.exception.js';
 import type { PrismaService } from '../../prisma/prisma.service.js';
 import type { PublicMenuService } from '../menu/public-menu.service.js';
 import type { RealtimeService } from '../realtime/realtime.service.js';
+import type { PrintService } from './print.service.js';
 import { StaffOrdersService } from './staff-orders.service.js';
 
 const OUTLET = 'outlet-1';
@@ -44,6 +45,7 @@ function setup(order = stored()) {
     order: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
     menuItem: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
     payment: { create: vi.fn() },
+    promo: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
   };
   const prisma = {
     order: { findFirst: vi.fn().mockResolvedValue(order), findMany: vi.fn().mockResolvedValue([order]) },
@@ -51,12 +53,14 @@ function setup(order = stored()) {
   };
   const menu = { invalidate: vi.fn() };
   const realtime = { orderUpdated: vi.fn(), paymentUpdated: vi.fn() };
+  const printService = { dispatchAutoPrint: vi.fn().mockResolvedValue(undefined) };
   const service = new StaffOrdersService(
     prisma as unknown as PrismaService,
     menu as unknown as PublicMenuService,
     realtime as unknown as RealtimeService,
+    printService as unknown as PrintService,
   );
-  return { tx, prisma, menu, realtime, service };
+  return { tx, prisma, menu, realtime, printService, service };
 }
 
 async function expectAppError(promise: Promise<unknown>, code: ErrorCode) {
@@ -173,5 +177,52 @@ describe('StaffOrdersService (FR-006, FR-008)', () => {
     tx.order.updateMany.mockResolvedValue({ count: 0 });
     await expectAppError(service.cancel(KASIR, 'order-1', 'Pelanggan batal pesan'), ErrorCode.INVALID_STATUS_TRANSITION);
     expect(tx.menuItem.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('SELF_PICKUP_PAGER: updateStatus menolak konfirmasi pesanan CASHIER belum lunas (FR-026, S3-18)', async () => {
+    const { service, prisma } = setup(stored({ outlet: { serviceMode: 'SELF_PICKUP_PAGER' } }));
+    await expectAppError(service.updateStatus(KASIR, 'order-1', { status: 'CONFIRMED' }), ErrorCode.PAYMENT_NOT_COMPLETED);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('markPaid menyimpan pagerNumber dan memicu auto-print AUTO_PAID pada SELF_PICKUP_PAGER (S3-19, S3-21)', async () => {
+    const { service, tx, printService } = setup(stored({ outlet: { serviceMode: 'SELF_PICKUP_PAGER' } }));
+    await service.markPaid(KASIR, 'order-1', { pagerNumber: 'P-05' });
+    expect(tx.order.updateMany.mock.calls[0]![0].data).toMatchObject({
+      paymentStatus: 'PAID',
+      pagerNumber: 'P-05',
+    });
+    expect(printService.dispatchAutoPrint).toHaveBeenCalledWith(OUTLET, 'order-1', 'AUTO_PAID');
+  });
+
+  it('updateStatus CONFIRMED memicu auto-print AUTO_CONFIRMED pada TABLE_SERVICE (S3-21)', async () => {
+    const { service, printService } = setup(stored({ outlet: { serviceMode: 'TABLE_SERVICE' } }));
+    await service.updateStatus(KASIR, 'order-1', { status: 'CONFIRMED' });
+    expect(printService.dispatchAutoPrint).toHaveBeenCalledWith(OUTLET, 'order-1', 'AUTO_CONFIRMED');
+  });
+
+  it('cancel hanya mengembalikan discountedQuantity promo, bukan seluruh quantity (QA #109, S3-17)', async () => {
+    const { service, tx } = setup(
+      stored({
+        items: [
+          {
+            menuItemId: 'tuna',
+            itemNameSnapshot: 'Tuna',
+            quantity: 5,
+            discountedQuantity: 2,
+            promoId: 'promo-1',
+            unitPrice: 45000,
+            discountAmount: 10000,
+            lineTotal: 215000,
+            note: null,
+          },
+        ],
+      }),
+    );
+    await service.cancel(KASIR, 'order-1', 'Pelanggan batal pesan');
+    expect(tx.promo.updateMany).toHaveBeenCalledWith({
+      where: { id: 'promo-1', usedQuantity: { gte: 2 } },
+      data: { usedQuantity: { decrement: 2 } },
+    });
   });
 });

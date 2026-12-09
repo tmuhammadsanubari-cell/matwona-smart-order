@@ -1,20 +1,22 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { ErrorCode } from 'shared';
-import type { AuthUser, OrderListQuery, StaffOrderDto, UpdateOrderStatusInput } from 'shared';
+import type { AuthUser, MarkPaidInput, OrderListQuery, StaffOrderDto, UpdateOrderStatusInput } from 'shared';
 import { AppException } from '../../common/app.exception.js';
 import { wibDate, wibDayRange } from '../../common/wib.js';
 import type { Prisma } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { PublicMenuService } from '../menu/public-menu.service.js';
 import { RealtimeService } from '../realtime/realtime.service.js';
+import { restorePromoQuota } from './order-pricing.js';
 import { assertCanMarkPaid, assertTransition } from './order-status.machine.js';
-import { orderInclude, toStaffOrderDto, type OrderWithItems } from './order.mapper.js';
+import { orderInclude, resolveOrderServiceMode, toStaffOrderDto, type OrderWithItems } from './order.mapper.js';
+import { PrintService } from './print.service.js';
 
 /** Batas jumlah pesanan per respons daftar; dashboard kasir memuat satu hari. */
 export const ORDER_LIST_LIMIT = 200;
 
 /**
- * Pesanan untuk kasir & admin (FR-006, FR-008). Aturan transisi hanya di order-status.machine.ts.
+ * Pesanan untuk kasir & admin (FR-006, FR-008, FR-024, FR-026). Aturan transisi hanya di order-status.machine.ts.
  * Semua query difilter outletId staf (NFR-016) dan hanya pesanan digital (bukan impor Olsera).
  */
 @Injectable()
@@ -23,6 +25,7 @@ export class StaffOrdersService {
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(PublicMenuService) private readonly menu: PublicMenuService,
     @Inject(RealtimeService) private readonly realtime: RealtimeService,
+    @Optional() @Inject(PrintService) private readonly printService?: PrintService,
   ) {}
 
   async list(outletId: string, query: OrderListQuery): Promise<StaffOrderDto[]> {
@@ -54,7 +57,8 @@ export class StaffOrdersService {
 
   async updateStatus(user: AuthUser, id: string, input: UpdateOrderStatusInput): Promise<StaffOrderDto> {
     const order = await this.findOrThrow(user.outletId, id);
-    assertTransition(order, input.status);
+    const serviceMode = resolveOrderServiceMode(order);
+    assertTransition({ ...order, serviceMode }, input.status);
     await this.prisma.$transaction((tx) =>
       this.guardedUpdate(tx, order, {
         status: input.status,
@@ -63,26 +67,45 @@ export class StaffOrdersService {
     );
     const updated = await this.get(user.outletId, id);
     this.realtime.orderUpdated(user.outletId, updated);
+
+    // FR-024 (S3-21): pada TABLE_SERVICE, cetak otomatis saat pesanan dikonfirmasi.
+    if (input.status === 'CONFIRMED' && serviceMode === 'TABLE_SERVICE' && this.printService) {
+      void this.printService.dispatchAutoPrint(user.outletId, id, 'AUTO_CONFIRMED');
+    }
+
     return updated;
   }
 
-  async markPaid(user: AuthUser, id: string): Promise<StaffOrderDto> {
+  async markPaid(user: AuthUser, id: string, input?: MarkPaidInput): Promise<StaffOrderDto> {
     const order = await this.findOrThrow(user.outletId, id);
-    assertCanMarkPaid(order);
+    const serviceMode = resolveOrderServiceMode(order);
+    assertCanMarkPaid({ ...order, serviceMode });
+    const pagerNumber = input?.pagerNumber?.trim() || undefined;
     await this.prisma.$transaction(async (tx) => {
-      await this.guardedUpdate(tx, order, { paymentStatus: 'PAID', paidByUserId: user.id, paidAt: new Date() });
+      await this.guardedUpdate(tx, order, {
+        paymentStatus: 'PAID',
+        paidByUserId: user.id,
+        paidAt: new Date(),
+        ...(pagerNumber ? { pagerNumber } : {}),
+      });
       await tx.payment.create({
         data: { orderId: order.id, provider: 'CASHIER', status: 'PAID', amount: order.totalAmount },
       });
     });
     const updated = await this.get(user.outletId, id);
     this.realtime.paymentUpdated(user.outletId, updated);
+
+    // FR-024 (S3-21): pada SELF_PICKUP_PAGER, cetak otomatis tiket station saat pesanan lunas.
+    if (serviceMode === 'SELF_PICKUP_PAGER' && this.printService) {
+      void this.printService.dispatchAutoPrint(user.outletId, id, 'AUTO_PAID');
+    }
+
     return updated;
   }
 
   async cancel(user: AuthUser, id: string, reason: string): Promise<StaffOrderDto> {
     const order = await this.findOrThrow(user.outletId, id);
-    assertTransition(order, 'CANCELLED');
+    assertTransition({ ...order, serviceMode: resolveOrderServiceMode(order) }, 'CANCELLED');
 
     const restoredStock = await this.prisma.$transaction(async (tx) => {
       await this.guardedUpdate(tx, order, {
@@ -90,7 +113,7 @@ export class StaffOrdersService {
         cancelReason: reason,
         handledByUserId: order.handledByUserId ?? user.id,
       });
-      await this.restorePromoQuota(tx, order);
+      await restorePromoQuota(tx, order.items);
       return this.restoreStock(tx, order);
     });
 
@@ -118,20 +141,6 @@ export class StaffOrdersService {
       changed ||= count > 0;
     }
     return changed;
-  }
-
-  private async restorePromoQuota(tx: Prisma.TransactionClient, order: OrderWithItems): Promise<void> {
-    if (!tx.promo?.updateMany) return;
-    const byPromo = new Map<string, number>();
-    for (const item of order.items) {
-      if (item.promoId) byPromo.set(item.promoId, (byPromo.get(item.promoId) ?? 0) + item.quantity);
-    }
-    for (const [promoId, qty] of byPromo) {
-      await tx.promo.updateMany({
-        where: { id: promoId, usedQuantity: { gte: qty } },
-        data: { usedQuantity: { decrement: qty } },
-      });
-    }
   }
 
   /**

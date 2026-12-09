@@ -1,7 +1,8 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { ErrorCode } from 'shared';
-import type { CreateOrderInput, PublicOrderDto } from 'shared';
+import type { CreateOrderInput, OrderPricePreviewDto, OrderPreviewInput, PublicOrderDto } from 'shared';
 import { AppException } from '../../common/app.exception.js';
+import { wibDateOnly } from '../../common/wib.js';
 import type { Prisma } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { RateLimitService } from '../../redis/rate-limit.service.js';
@@ -47,18 +48,17 @@ export class OrdersService {
   async create(input: CreateOrderInput, ctx: CreateOrderContext): Promise<PublicOrderDto> {
     const { table, outlet } = await this.tables.resolveToken(ctx.tableToken);
 
-    const outletMeta = this.prisma.outlet?.findUnique
-      ? await this.prisma.outlet.findUnique({
-          where: { id: outlet.id },
-          select: {
-            name: true,
-            qrisEnabled: true,
-            telegramBotToken: true,
-            telegramChatId: true,
-            whatsappWebhookUrl: true,
-          },
-        })
-      : null;
+    const outletMeta = await this.prisma.outlet.findUnique({
+      where: { id: outlet.id },
+      select: {
+        name: true,
+        qrisEnabled: true,
+        serviceMode: true,
+        telegramBotToken: true,
+        telegramChatId: true,
+        whatsappWebhookUrl: true,
+      },
+    });
 
     if (input.paymentMethod === 'QRIS' && outletMeta?.qrisEnabled === false) {
       throw new AppException(
@@ -105,6 +105,59 @@ export class OrdersService {
   }
 
   /**
+   * Pratinjau harga & diskon promo keranjang tanpa membuat pesanan/mengurangi stok (FR-004, FR-020).
+   */
+  async preview(input: OrderPreviewInput, tableToken: string, now = new Date()): Promise<OrderPricePreviewDto> {
+    const { outlet } = await this.tables.resolveToken(tableToken);
+    const ids = [...new Set(input.items.map((i) => i.menuItemId))];
+    const todayWib = wibDateOnly(now);
+
+    const [menuItems, dbPromos] = await Promise.all([
+      this.prisma.menuItem.findMany({ where: { id: { in: ids }, outletId: outlet.id } }),
+      this.prisma.promo.findMany({
+        where: {
+          outletId: outlet.id,
+          isActive: true,
+          startsOn: { lte: todayWib },
+          endsOn: { gte: todayWib },
+        },
+        include: { items: true },
+      }),
+    ]);
+
+    const promoTitleById = new Map(dbPromos.map((p) => [p.id, p.title]));
+    const activePromos = dbPromos.map((p) => ({
+      id: p.id,
+      title: p.title,
+      discountType: p.discountType,
+      discountValue: p.discountValue,
+      minPurchase: p.minPurchase,
+      activeDays: p.activeDays,
+      maxQuantity: p.maxQuantity,
+      usedQuantity: p.usedQuantity,
+      applicableMenuItemIds: p.items.map((pi) => pi.menuItemId),
+    }));
+
+    const priced = priceOrder(input.items, menuItems, activePromos, now);
+    return {
+      subtotalAmount: priced.subtotalAmount,
+      discountAmount: priced.discountAmount,
+      totalAmount: priced.totalAmount,
+      lines: priced.lines.map((l) => ({
+        menuItemId: l.menuItemId,
+        name: l.itemNameSnapshot,
+        quantity: l.quantity,
+        discountedQuantity: l.discountedQuantity,
+        unitPrice: l.unitPrice,
+        discountAmount: l.discountAmount,
+        lineTotal: l.lineTotal,
+        promoId: l.promoId ?? null,
+        promoTitle: l.promoId ? (promoTitleById.get(l.promoId) ?? null) : null,
+      })),
+    };
+  }
+
+  /**
    * Status pesanan untuk pelanggan (FR-007). Hanya bisa dibuka dengan token meja tempat pesanan
    * dibuat; kode milik meja lain dijawab NOT_FOUND agar tidak bocor (PRD 2.2.4).
    */
@@ -133,18 +186,36 @@ export class OrdersService {
     const menuItems = await tx.menuItem.findMany({ where: { id: { in: ids }, outletId: ref.outletId } });
 
     const now = new Date();
-    const dbPromos = tx.promo
-      ? await tx.promo.findMany({
-          where: {
-            outletId: ref.outletId,
-            isActive: true,
-            startsOn: { lte: now },
-            endsOn: { gte: now },
-          },
-          include: { items: true },
-        })
-      : [];
+    const todayWib = wibDateOnly(now);
+    const promoWhere = {
+      outletId: ref.outletId,
+      isActive: true,
+      startsOn: { lte: todayWib },
+      endsOn: { gte: todayWib },
+    };
+    let dbPromos = await tx.promo.findMany({
+      where: promoWhere,
+      include: { items: true },
+    });
 
+    // Kunci baris promo berkuota (FOR UPDATE, urut id) untuk mencegah race condition (S3-17, QA #109).
+    const cappedPromoIds = dbPromos
+      .filter((p) => p.maxQuantity != null)
+      .map((p) => p.id)
+      .sort();
+    if (cappedPromoIds.length > 0) {
+      await tx.$queryRaw`
+        SELECT id FROM promos
+        WHERE id = ANY(${cappedPromoIds}::uuid[]) AND outlet_id = ${ref.outletId}::uuid
+        ORDER BY id
+        FOR UPDATE`;
+      dbPromos = await tx.promo.findMany({
+        where: promoWhere,
+        include: { items: true },
+      });
+    }
+
+    const promoById = new Map(dbPromos.map((p) => [p.id, p]));
     const activePromos = dbPromos.map((p) => ({
       id: p.id,
       title: p.title,
@@ -170,12 +241,23 @@ export class OrdersService {
       }
     }
 
-    if (priced.promoUsageIncrements && tx.promo?.updateMany) {
-      for (const [promoId, qtyUsed] of priced.promoUsageIncrements) {
-        await tx.promo.updateMany({
-          where: { id: promoId },
+    if (priced.promoUsageIncrements) {
+      for (const [promoId, qtyUsed] of [...priced.promoUsageIncrements].sort(([a], [b]) => a.localeCompare(b))) {
+        const promo = promoById.get(promoId);
+        const maxQty = promo?.maxQuantity ?? null;
+        const { count } = await tx.promo.updateMany({
+          where:
+            maxQty != null
+              ? { id: promoId, usedQuantity: { lte: maxQty - qtyUsed } }
+              : { id: promoId },
           data: { usedQuantity: { increment: qtyUsed } },
         });
+        if (maxQty != null && count === 0) {
+          throw new AppException(
+            ErrorCode.PRICE_CHANGED,
+            'Kuota promo baru saja habis atau berubah. Silakan periksa keranjang dan coba lagi.',
+          );
+        }
       }
     }
 

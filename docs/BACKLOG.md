@@ -36,7 +36,7 @@ Prioritas: 🔴 Must · 🟡 Should · 🟢 Could
 | [x] | S1-10 | Dashboard kasir: login, kolom status, kartu pesanan, suara notifikasi, tandai lunas, batal, banner koneksi | FR-008 | 🔴 | FE2 | S1-07, S1-08 |
 | [x] | S1-11 | Admin: halaman kelola menu (CRUD, toggle) | FR-010 | 🔴 | FE2 | S1-03 |
 | [ ] | S1-12 | EDA data transaksi Olsera + PoC FP-Growth di notebook | FR-015 | 🔴 | AI | S0-08 |
-| [ ] | S1-13 | Deploy staging (Vercel + Cloud Run + DB) dan demo MVP end-to-end | – | 🔴 | BE | S1-01…S1-11 |
+| [ ] | S1-13 | Deploy staging (Vercel + Cloud Run + DB) dan demo MVP end-to-end (*config deploy & `docs/DEPLOY.md` siap; tinggal eksekusi deploy akun cloud*) | – | 🔴 | BE | S1-01…S1-11 |
 | [ ] | S1-14 | SDD draft + slide progres untuk penilaian minggu 9 | – | 🔴 | SA, PM | – |
 
 ## Sprint 2 — Payment & Admin (Minggu 10–11)
@@ -65,7 +65,7 @@ Prioritas: 🔴 Must · 🟡 Should · 🟢 Could
 | [ ] | S3-02 | Evaluasi offline holdout: HitRate@3, Precision@3, coverage vs baseline terlaris | FR-015 | 🔴 | AI | S3-01 |
 | [x] | S3-03 | `GET /internal/recommend` + proxy API `GET /public/recommendations` dengan timeout & fallback | FR-015, NFR-004, NFR-020 | 🔴 | AI, BE | S3-01 |
 | [ ] | S3-04 | UI "Populer sekarang" & "Sering dibeli bersama" + pencatatan `recommendation_events` | FR-015, FR-016, FR-019 | 🔴 | FE1 | S3-03 |
-| [ ] | S3-05 | Modul `analytics`: summary, sales-trend, top-items, peak-hours, menu-engineering, export | FR-017, FR-018 | 🔴 | AI, BE | S2-09 |
+| [x] | S3-05 | Modul `analytics`: summary, sales-trend, top-items, peak-hours, menu-engineering, recommendation-performance, export CSV + unit test | FR-017, FR-018, FR-019 | 🔴 | AI, BE | S2-09 |
 | [ ] | S3-06 | Dashboard analitik admin (Recharts, palet brand, filter tanggal & sumber) | FR-017, FR-018 | 🔴 | FE2 | S3-05 |
 | [ ] | S3-07 | Performa rekomendasi (impression, CTR, attach rate) + halaman rule & model | FR-019, FR-022 | 🟡 | AI, FE2 | S3-04 |
 | [x] | S3-08 | Modul & halaman promo, penerapan otomatis saat checkout | FR-020 | 🟡 | BE, FE2 | S1-06 |
@@ -81,20 +81,20 @@ Sumber: [notulen & analisis gap](notulen/2026-11-24-analisis-gap-diskusi-mitra.m
 | [ ] | S3-11 | Mode layanan (`SELF_PICKUP_PAGER`/`TABLE_SERVICE`) + toggle QRIS di pengaturan outlet, penolakan QRIS di server, instruksi "bayar di kasir & ambil pager" di status pesanan | FR-026, FR-005 | 🔴 | BE, FE2 | – |
 | [ ] | S3-12 | Varian menu dalam satu kartu + pop-up pilih varian & level pedas + pop-up daftar kategori | FR-027 | 🟡 | FE1, BE | – |
 | [ ] | S3-13 | Station printer per kategori, pemecahan struk kasir + tiket dapur/bar, ESC/POS LAN, tes printer, preview cetak di kasir | FR-024 | 🔴 | BE, FE2 | – |
-| [ ] | S3-14 | Notifikasi pesanan baru & stok menipis ke Telegram + webhook WhatsApp, tombol tes notifikasi | FR-029 | 🟡 | BE | – |
-| [ ] | S3-15 | Pengingat cek stok di dashboard kasir (jam diatur admin) + sheet cek stok + event `stock.reminder` | FR-028 | 🟡 | FE2, BE | – |
-| [ ] | S3-16 | Absensi staf dengan PIN (atur PIN, absen masuk/pulang, rekap admin) | FR-030 | 🟢 | BE, FE2 | – |
-| [ ] | S3-17 | Kuota promo (`maxQuantity`/`usedQuantity`), dikembalikan saat batal/kedaluwarsa | FR-020 | 🟡 | BE | S3-08 |
-| [ ] | S3-18 | Mode *self pick-up*: pesanan bayar di kasir wajib `PAID` sebelum `CONFIRMED` (aturan di `order-status.machine.ts` + test) | FR-026 | 🔴 | BE | S3-11 |
-| [ ] | S3-19 | Nomor pager opsional saat tandai lunas (`orders.pager_number`), tampil di kartu kasir, tiket, dan status pelanggan | FR-026 | 🟡 | BE, FE2 | S3-18 |
-| [ ] | S3-20 | Agen cetak lokal di perangkat kasir: terima tiket lewat Socket.IO, teruskan ke IP printer LAN (pengganti kirim TCP dari server cloud) | FR-024, R-11 | 🔴 | BE | S3-13 |
-| [ ] | S3-21 | Cetak otomatis tiket station saat pesanan lunas (*self pick-up*) / dikonfirmasi (layanan meja) + cetak ulang manual | FR-024 | 🔴 | FE2, BE | S3-13, S3-20 |
+| [x] | S3-14 | Notifikasi pesanan baru & stok menipis ke Telegram (HTML escape) + webhook WhatsApp (HTTPS publik + masking), tombol tes notifikasi + test | FR-029 | 🟡 | BE | – |
+| [ ] | S3-15 | Pengingat cek stok di dashboard kasir (jam diatur admin) + sheet cek stok + event `stock.reminder` (*BE selesai; sisa perbaikan interval `wibHour` FE*) | FR-028 | 🟡 | FE2, BE | – |
+| [ ] | S3-16 | Absensi staf dengan PIN (atur PIN, absen masuk/pulang, rekap admin) (*BE selesai + test + partial unique index; sisa verifikasi UI*) | FR-030 | 🟢 | BE, FE2 | – |
+| [x] | S3-17 | Kuota promo (`maxQuantity`/`usedQuantity`, `discounted_quantity`, lock `FOR UPDATE`), dikembalikan akurat saat batal/kedaluwarsa + test | FR-020 | 🟡 | BE | S3-08 |
+| [x] | S3-18 | Mode *self pick-up*: pesanan bayar di kasir wajib `PAID` sebelum `CONFIRMED` (aturan di `order-status.machine.ts` + unit & e2e test) | FR-026 | 🔴 | BE | S3-11 |
+| [ ] | S3-19 | Nomor pager opsional saat tandai lunas (`orders.pager_number`), tampil di kartu kasir, tiket, dan status pelanggan (*BE selesai + migrasi + e2e; sisa UI FE2*) | FR-026 | 🟡 | BE, FE2 | S3-18 |
+| [x] | S3-20 | Agen cetak lokal di perangkat kasir (`tools/print-agent/`): terima tiket lewat Socket.IO `print.tickets`, teruskan ke IP printer LAN privat port 9100 | FR-024, R-11 | 🔴 | BE | S3-13 |
+| [ ] | S3-21 | Cetak otomatis tiket station saat pesanan lunas (*self pick-up*) / dikonfirmasi (layanan meja) + cetak ulang manual (*BE selesai; sisa integrasi tombol/preview FE2*) | FR-024 | 🔴 | FE2, BE | S3-13, S3-20 |
 | [ ] | S3-22 | Uji cetak di outlet: printer dapur LAN "Silicon" & printer depan Bluetooth di tablet (termasuk aplikasi perantara bila perlu), catat hasil | FR-024, R-12 | 🔴 | QA, PM | S3-20, S3-21 |
-| [ ] | S3-23 | Pengingat stok terjadwal dari server (sesuai `stock_reminder_hours`) ke Telegram/WhatsApp, tanpa perlu dashboard terbuka | FR-028 | 🟡 | BE | S3-14, S3-15 |
-| [ ] | S3-24 | Pindahkan pemanggilan Olsera dari `pos-sync/olsera-test.service.ts` ke folder `adapters/` (aturan 7 CLAUDE.md) | FR-023 | 🟡 | BE | – |
-| [ ] | S3-25 | Batasi percobaan PIN absensi salah (mis. 5×/10 menit per staf) | FR-030, NFR-006 | 🟢 | BE | S3-16 |
-| [ ] | S3-26 | Petakan kolom varian (`variant_group`, `variant_label`, `spice_level`) di impor CSV produk Olsera | FR-027, FR-013 | 🟢 | BE | S3-12 |
-| [ ] | S3-27 | Tindak lanjut approval Olsera Open API, simpan bukti, dan tanyakan apakah API bisa membuat pesanan (open order) | FR-023, R-01 | 🔴 | PM | S0-08 |
+| [x] | S3-23 | Pengingat stok terjadwal dari server (`StockReminderScheduler`, deduplikasi Redis `SET NX`) ke kasir & Telegram/WhatsApp, tanpa perlu dashboard terbuka | FR-028 | 🟡 | BE | S3-14, S3-15 |
+| [x] | S3-24 | Pindahkan pemanggilan Olsera dari `pos-sync/olsera-test.service.ts` ke folder `adapters/` (aturan 7 CLAUDE.md) | FR-023 | 🟡 | BE | – |
+| [x] | S3-25 | Batasi percobaan PIN absensi salah (5×/10 menit per staf, `429 RATE_LIMITED`) + test | FR-030, NFR-006 | 🟢 | BE | S3-16 |
+| [x] | S3-26 | Petakan kolom varian (`variant_group`, `variant_label`, `spice_level`) di impor CSV produk + template, preview transaksi, & missing items | FR-027, FR-013 | 🟢 | BE | S3-12 |
+| [ ] | S3-27 | ~~Tindak lanjut approval Olsera Open API~~ *Keputusan 9 Des 2026: tidak memakai Olsera API key, sinkronisasi memakai upload data CSV (konsol uji API tetap dipertahankan opsional)* | FR-023, R-01 | 🟢 | PM | S0-08 |
 
 ## Sprint 4 — Hardening & UAT (Minggu 14)
 

@@ -10,10 +10,14 @@ export function configureApp(app: INestApplication) {
   // Cloud Run menaruh IP klien di X-Forwarded-For; req.ip dipakai rate limit pesanan per IP (NFR-009).
   const express = app.getHttpAdapter().getInstance() as Express;
   express.set('trust proxy', Number(process.env.TRUST_PROXY_HOPS ?? 1));
-  app.setGlobalPrefix('api', { exclude: ['health'] });
+  app.setGlobalPrefix('api', { exclude: ['health', 'health/ready'] });
   app.use(helmet());
   app.use(cookieParser());
-  app.enableCors({ origin: corsOrigin, credentials: true });
+  app.enableCors({
+    origin: corsOrigin,
+    credentials: true,
+    exposedHeaders: ['Content-Disposition'],
+  });
   app.useGlobalFilters(new AllExceptionsFilter());
   return app;
 }

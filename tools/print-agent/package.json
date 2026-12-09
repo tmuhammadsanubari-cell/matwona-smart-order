@@ -1,0 +1,13 @@
+{
+  "name": "matwona-print-agent",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Agen cetak lokal Matwona Smart Order: menerima event Socket.IO print.tickets dari API cloud dan meneruskan ESC/POS ke printer thermal LAN (TCP 9100).",
+  "scripts": {
+    "start": "node agent.mjs"
+  },
+  "dependencies": {
+    "socket.io-client": "^4.8.4"
+  }
+}

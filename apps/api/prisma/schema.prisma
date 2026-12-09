@@ -283,6 +283,7 @@ model Order {
   idempotencyKey   String?       @unique @map("idempotency_key") @db.Uuid
   handledByUserId  String?       @map("handled_by_user_id") @db.Uuid
   paidByUserId     String?       @map("paid_by_user_id") @db.Uuid
+  pagerNumber      String?       @map("pager_number") @db.VarChar(20)
   cancelReason     String?       @map("cancel_reason") @db.VarChar(200)
   source           OrderSource   @default(DIGITAL)
   /// ID transaksi asal Olsera (untuk source = OLSERA_IMPORT, cegah impor ganda)
@@ -314,6 +315,7 @@ model OrderItem {
   promoId            String?  @map("promo_id") @db.Uuid
   itemNameSnapshot   String   @map("item_name_snapshot") @db.VarChar(100)
   quantity           Int      @db.SmallInt
+  discountedQuantity Int      @default(0) @map("discounted_quantity") @db.SmallInt
   unitPrice          Int      @map("unit_price")
   discountAmount     Int      @default(0) @map("discount_amount")
   lineTotal          Int      @map("line_total")

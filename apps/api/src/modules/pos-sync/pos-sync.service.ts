@@ -1,5 +1,12 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { ErrorCode } from 'shared';
+import {
+  ErrorCode,
+  type PosSyncChange,
+  type PosSyncDiffRow,
+  type PosSyncMissingItem,
+  type PosSyncPreviewDto,
+  type TransactionPreviewDto,
+} from 'shared';
 import {
   MappingEntity,
   OrderSource,
@@ -11,9 +18,15 @@ import {
   SyncStatus,
 } from '../../generated/prisma/client.js';
 import { AppException } from '../../common/app.exception.js';
+import { wibDate, wibDayRange } from '../../common/wib.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { PublicMenuService } from '../menu/public-menu.service.js';
-import { DEFAULT_PRODUCT_MAPPING } from './adapters/olsera-csv.adapter.js';
+import {
+  buildProductTemplateCsv,
+  buildTransactionTemplateCsv,
+  DEFAULT_PRODUCT_MAPPING,
+  DEFAULT_TRANSACTION_MAPPING,
+} from './adapters/olsera-csv.adapter.js';
 import {
   POS_SYNC_ADAPTER,
   type ExternalProduct,
@@ -22,26 +35,41 @@ import {
   type RowError,
 } from './adapters/pos-sync.adapter.js';
 
-export interface DiffProduct {
-  name: string;
-  categoryName?: string;
-  sku?: string;
-  status: 'new' | 'changed' | 'unchanged';
-  oldPrice?: number;
-  newPrice: number;
-}
+export type DiffProduct = PosSyncDiffRow;
+export type PreviewResult = PosSyncPreviewDto;
 
-export interface PreviewResult {
-  logId: string;
-  fileName?: string;
-  summary: {
-    newCount: number;
-    changedCount: number;
-    unchangedCount: number;
-    errorCount: number;
-  };
-  diff: DiffProduct[];
-  errors: RowError[];
+/** Hitung field yang benar-benar berubah bila `next` diterapkan; field `undefined` tidak ditimpa. */
+function diffProduct(
+  current: {
+    name: string;
+    price: number;
+    stock: number | null;
+    isAvailable: boolean;
+    variantGroup?: string | null;
+    variantLabel?: string | null;
+    spiceLevel?: string | null;
+  },
+  next: ExternalProduct,
+): PosSyncChange[] {
+  const changes: PosSyncChange[] = [];
+  if (current.name !== next.name) changes.push({ field: 'name', from: current.name, to: next.name });
+  if (current.price !== next.price) changes.push({ field: 'price', from: current.price, to: next.price });
+  if (next.stock !== undefined && next.stock !== current.stock) {
+    changes.push({ field: 'stock', from: current.stock, to: next.stock });
+  }
+  if (next.isActive !== undefined && next.isActive !== current.isAvailable) {
+    changes.push({ field: 'availability', from: current.isAvailable, to: next.isActive });
+  }
+  if (next.variantGroup !== undefined && (current.variantGroup ?? null) !== next.variantGroup) {
+    changes.push({ field: 'variantGroup', from: current.variantGroup ?? null, to: next.variantGroup });
+  }
+  if (next.variantLabel !== undefined && (current.variantLabel ?? null) !== next.variantLabel) {
+    changes.push({ field: 'variantLabel', from: current.variantLabel ?? null, to: next.variantLabel });
+  }
+  if (next.spiceLevel !== undefined && (current.spiceLevel ?? null) !== next.spiceLevel) {
+    changes.push({ field: 'spiceLevel', from: current.spiceLevel ?? null, to: next.spiceLevel });
+  }
+  return changes;
 }
 
 @Injectable()
@@ -59,22 +87,33 @@ export class PosSyncService {
     if (record && typeof record.mapping === 'object' && record.mapping !== null) {
       return record.mapping as Record<string, string>;
     }
-    return DEFAULT_PRODUCT_MAPPING;
+    return entity === MappingEntity.HISTORY_IMPORT ? DEFAULT_TRANSACTION_MAPPING : DEFAULT_PRODUCT_MAPPING;
   }
 
-  async saveMapping(outletId: string, entity: MappingEntity, mapping: Record<string, string>): Promise<Record<string, string>> {
+  async saveMapping(
+    outletId: string,
+    entity: MappingEntity,
+    mapping: Record<string, string>,
+  ): Promise<Record<string, string>> {
     const record = await this.prisma.posColumnMapping.upsert({
       where: { outletId_entity: { outletId, entity } },
-      create: {
-        outletId,
-        entity,
-        mapping,
-      },
-      update: {
-        mapping,
-      },
+      create: { outletId, entity, mapping },
+      update: { mapping },
     });
     return record.mapping as Record<string, string>;
+  }
+
+  getTemplate(entity: 'product' | 'transaction'): { fileName: string; content: Buffer } {
+    if (entity === 'transaction') {
+      return {
+        fileName: 'template_transaksi_olsera.csv',
+        content: buildTransactionTemplateCsv(),
+      };
+    }
+    return {
+      fileName: 'template_produk_olsera.csv',
+      content: buildProductTemplateCsv(),
+    };
   }
 
   async previewProducts(
@@ -105,8 +144,9 @@ export class PosSyncService {
     const itemBySku = new Map(existingItems.filter((i) => i.sku).map((i) => [i.sku!, i]));
     const itemByOlsera = new Map(existingItems.filter((i) => i.olseraProductId).map((i) => [i.olseraProductId!, i]));
     const itemByName = new Map(existingItems.map((i) => [i.name.trim().toLowerCase(), i]));
+    const matchedIds = new Set<string>();
 
-    const diff: DiffProduct[] = [];
+    const diff: PosSyncDiffRow[] = [];
     let newCount = 0;
     let changedCount = 0;
     let unchangedCount = 0;
@@ -123,31 +163,50 @@ export class PosSyncService {
           name: item.name,
           categoryName: item.categoryName,
           sku: item.sku,
+          ...(item.variantGroup !== undefined ? { variantGroup: item.variantGroup } : {}),
+          ...(item.variantLabel !== undefined ? { variantLabel: item.variantLabel } : {}),
+          ...(item.spiceLevel !== undefined ? { spiceLevel: item.spiceLevel } : {}),
           status: 'new',
           newPrice: item.price,
         });
-      } else if (match.price !== item.price || match.name !== item.name) {
-        changedCount++;
-        diff.push({
-          name: item.name,
-          categoryName: item.categoryName,
-          sku: item.sku,
-          status: 'changed',
-          oldPrice: match.price,
-          newPrice: item.price,
-        });
       } else {
-        unchangedCount++;
+        matchedIds.add(match.id);
+        const changes = diffProduct(match, item);
+        if (changes.length > 0) changedCount++;
+        else unchangedCount++;
         diff.push({
           name: item.name,
-          categoryName: item.categoryName,
-          sku: item.sku,
-          status: 'unchanged',
+          // Kategori item lama tetap mengikuti buku menu Smart Order (PRD 2.2.10).
+          categoryName: match.category?.name ?? item.categoryName,
+          sku: item.sku ?? match.sku ?? undefined,
+          ...(item.variantGroup !== undefined ? { variantGroup: item.variantGroup } : {}),
+          ...(item.variantLabel !== undefined ? { variantLabel: item.variantLabel } : {}),
+          ...(item.spiceLevel !== undefined ? { spiceLevel: item.spiceLevel } : {}),
+          status: changes.length > 0 ? 'changed' : 'unchanged',
           oldPrice: match.price,
           newPrice: item.price,
+          ...(changes.length > 0 ? { changes } : {}),
         });
       }
     }
+
+    // PRD 2.2.10: item aktif di Smart Order yang tidak ada di file tidak dihapus, ditandai untuk ditinjau.
+    const missingItems: PosSyncMissingItem[] = existingItems
+      .filter((i) => !matchedIds.has(i.id))
+      .map((i) => ({
+        id: i.id,
+        name: i.name,
+        sku: i.sku ?? null,
+        categoryName: i.category?.name ?? 'Umum',
+      }));
+
+    const summary = {
+      newCount,
+      changedCount,
+      unchangedCount,
+      missingCount: missingItems.length,
+      errorCount: pullResult.errors.length,
+    };
 
     const log = await this.prisma.posSyncLog.create({
       data: {
@@ -164,7 +223,7 @@ export class PosSyncService {
         previewPayload: JSON.parse(
           JSON.stringify({
             items: pullResult.items,
-            summary: { newCount, changedCount, unchangedCount, errorCount: pullResult.errors.length },
+            summary,
           }),
         ),
       },
@@ -173,14 +232,11 @@ export class PosSyncService {
     return {
       logId: log.id,
       fileName: fileName ?? 'olsera_products.csv',
-      summary: {
-        newCount,
-        changedCount,
-        unchangedCount,
-        errorCount: pullResult.errors.length,
-      },
+      summary,
       diff,
+      missingItems,
       errors: pullResult.errors,
+      warnings: pullResult.warnings ?? [],
     };
   }
 
@@ -199,60 +255,67 @@ export class PosSyncService {
     const payload = log.previewPayload as { items?: ExternalProduct[] } | null;
     const items = payload?.items ?? [];
 
+    let createdCount = 0;
+    let updatedCount = 0;
+
     await this.prisma.$transaction(async (tx) => {
-      // Kelompokkan kategori yang belum ada
-      const existingCategories = await tx.category.findMany({ where: { outletId } });
+      // Preload kategori & menu sekali saja (hindari N+1 findFirst; target PRD: 500 baris ≤ 10 detik).
+      const [existingCategories, existingItems] = await Promise.all([
+        tx.category.findMany({ where: { outletId } }),
+        tx.menuItem.findMany({ where: { outletId } }),
+      ]);
+
       const catMap = new Map(existingCategories.map((c) => [c.name.trim().toLowerCase(), c]));
+      const byOlsera = new Map(existingItems.filter((i) => i.olseraProductId).map((i) => [i.olseraProductId!, i]));
+      const bySku = new Map(existingItems.filter((i) => i.sku).map((i) => [i.sku!, i]));
+      const byName = new Map(existingItems.map((i) => [i.name.trim().toLowerCase(), i]));
 
       let sortOrderCounter = existingCategories.length;
-      for (const item of items) {
-        const catName = item.categoryName?.trim() || 'Umum';
-        const lowerCat = catName.toLowerCase();
-        let cat = catMap.get(lowerCat);
+      const ensureCategory = async (name: string) => {
+        const key = name.toLowerCase();
+        let cat = catMap.get(key);
         if (!cat) {
           cat = await tx.category.create({
-            data: {
-              outletId,
-              name: catName,
-              sortOrder: sortOrderCounter++,
-            },
+            data: { outletId, name, sortOrder: sortOrderCounter++ },
           });
-          catMap.set(lowerCat, cat);
+          catMap.set(key, cat);
         }
+        return cat;
+      };
 
-        // Cari item berdasarkan olseraProductId, sku, atau nama
-        let existingItem = null;
-        if (item.externalId) {
-          existingItem = await tx.menuItem.findFirst({
-            where: { outletId, olseraProductId: item.externalId },
-          });
-        }
-        if (!existingItem && item.sku) {
-          existingItem = await tx.menuItem.findFirst({
-            where: { outletId, sku: item.sku },
-          });
-        }
-        if (!existingItem) {
-          existingItem = await tx.menuItem.findFirst({
-            where: { outletId, name: item.name },
-          });
-        }
+      const syncedAt = new Date();
+      for (const item of items) {
+        const lowerName = item.name.trim().toLowerCase();
+        const existingItem =
+          (item.externalId ? byOlsera.get(item.externalId) : undefined) ??
+          (item.sku ? bySku.get(item.sku) : undefined) ??
+          byName.get(lowerName);
 
         if (existingItem) {
-          await tx.menuItem.update({
+          const updated = await tx.menuItem.update({
             where: { id: existingItem.id },
             data: {
               name: item.name,
+              // categoryId dipertahankan agar susunan buku menu Smart Order tidak rusak (PRD 2.2.10).
               price: item.price,
               stock: item.stock !== undefined ? item.stock : existingItem.stock,
               isAvailable: item.isActive !== undefined ? item.isActive : existingItem.isAvailable,
               olseraProductId: item.externalId || existingItem.olseraProductId,
               sku: item.sku || existingItem.sku,
-              lastSyncedAt: new Date(),
+              ...(item.variantGroup !== undefined ? { variantGroup: item.variantGroup } : {}),
+              ...(item.variantLabel !== undefined ? { variantLabel: item.variantLabel } : {}),
+              ...(item.spiceLevel !== undefined ? { spiceLevel: item.spiceLevel } : {}),
+              lastSyncedAt: syncedAt,
             },
           });
+          const merged = updated ?? existingItem;
+          byName.set(lowerName, merged);
+          if (merged.sku) bySku.set(merged.sku, merged);
+          if (merged.olseraProductId) byOlsera.set(merged.olseraProductId, merged);
+          updatedCount++;
         } else {
-          await tx.menuItem.create({
+          const cat = await ensureCategory(item.categoryName?.trim() || 'Umum');
+          const created = await tx.menuItem.create({
             data: {
               outletId,
               categoryId: cat.id,
@@ -262,9 +325,18 @@ export class PosSyncService {
               olseraProductId: item.externalId || undefined,
               stock: item.stock ?? null,
               isAvailable: item.isActive ?? true,
-              lastSyncedAt: new Date(),
+              ...(item.variantGroup !== undefined ? { variantGroup: item.variantGroup } : {}),
+              ...(item.variantLabel !== undefined ? { variantLabel: item.variantLabel } : {}),
+              ...(item.spiceLevel !== undefined ? { spiceLevel: item.spiceLevel } : {}),
+              lastSyncedAt: syncedAt,
             },
           });
+          if (created) {
+            byName.set(lowerName, created);
+            if (created.sku) bySku.set(created.sku, created);
+            if (created.olseraProductId) byOlsera.set(created.olseraProductId, created);
+          }
+          createdCount++;
         }
       }
 
@@ -278,18 +350,29 @@ export class PosSyncService {
     });
 
     await this.publicMenu.invalidate(outletId);
-    return { applied: items.length };
+    return { applied: items.length, createdCount, updatedCount };
   }
 
   async exportTransactions(outletId: string, fromDate?: string, toDate?: string, userId?: string) {
-    const from = fromDate ? new Date(fromDate) : new Date(Date.now() - 30 * 24 * 3600 * 1000);
-    const to = toDate ? new Date(toDate) : new Date();
+    const today = wibDate(new Date());
+    const defaultFrom = wibDate(new Date(Date.now() - 29 * 24 * 3600 * 1000));
+    const isIsoDate = (v?: string) => Boolean(v && /^\d{4}-\d{2}-\d{2}$/.test(v));
+
+    const paidAtFilter =
+      (!fromDate || isIsoDate(fromDate)) && (!toDate || isIsoDate(toDate))
+        ? wibDayRange(fromDate ?? toDate ?? defaultFrom, toDate ?? today)
+        : {
+            gte: fromDate ? new Date(fromDate) : new Date(Date.now() - 30 * 24 * 3600 * 1000),
+            lte: toDate ? new Date(toDate) : new Date(),
+          };
 
     const orders = await this.prisma.order.findMany({
       where: {
         outletId,
-        paymentStatus: 'PAID',
-        paidAt: { gte: from, lte: to },
+        source: OrderSource.DIGITAL,
+        paymentStatus: PaymentStatus.PAID,
+        status: { not: OrderStatus.CANCELLED },
+        paidAt: paidAtFilter,
       },
       include: {
         table: true,
@@ -320,6 +403,13 @@ export class PosSyncService {
     const result = await this.adapter.pushTransactions(ordersForPos);
 
     if (result.kind === 'file') {
+      const exportedIds = orders.map((o) => o.id).filter(Boolean);
+      if (exportedIds.length > 0 && this.prisma.order.updateMany) {
+        await this.prisma.order.updateMany({
+          where: { id: { in: exportedIds }, outletId },
+          data: { exportedToPosAt: new Date() },
+        });
+      }
       await this.prisma.posSyncLog.create({
         data: {
           outletId,
@@ -358,25 +448,110 @@ export class PosSyncService {
     }));
   }
 
+  /** Pratinjau file CSV riwayat transaksi tanpa mengubah database (FR-013, S2-09). */
+  async previewTransactions(
+    outletId: string,
+    fileBuffer: Buffer,
+    fileName?: string,
+    columnMapping?: Record<string, string>,
+  ): Promise<TransactionPreviewDto> {
+    const effectiveMapping = columnMapping ?? (await this.getMapping(outletId, MappingEntity.HISTORY_IMPORT));
+    const pullResult = await this.adapter.pullTransactions({
+      file: fileBuffer,
+      columnMapping: effectiveMapping,
+    });
+
+    const refs = pullResult.items.map((t) => t.externalRef);
+    const existingRows =
+      refs.length > 0
+        ? await this.prisma.order.findMany({
+            where: { outletId, externalRef: { in: refs } },
+            select: { externalRef: true },
+          })
+        : [];
+    const existingRefs = new Set(existingRows.map((r) => r.externalRef).filter(Boolean));
+
+    let duplicateOrders = 0;
+    let totalLines = 0;
+    let totalAmount = 0;
+    const sampleOrders = pullResult.items.slice(0, 25).map((tx) => {
+      const isDuplicate = existingRefs.has(tx.externalRef);
+      return {
+        externalRef: tx.externalRef,
+        occurredAt: tx.occurredAt.toISOString(),
+        paymentMethod: (tx.paymentMethod ?? '').toLowerCase().includes('qris') ? 'QRIS' : 'CASHIER',
+        itemCount: tx.lines.length,
+        total: tx.total,
+        isDuplicate,
+      };
+    });
+
+    for (const tx of pullResult.items) {
+      if (existingRefs.has(tx.externalRef)) duplicateOrders++;
+      totalLines += tx.lines.length;
+      totalAmount += tx.total;
+    }
+
+    return {
+      fileName: fileName ?? 'olsera_transactions.csv',
+      summary: {
+        totalOrders: pullResult.items.length,
+        newOrders: pullResult.items.length - duplicateOrders,
+        duplicateOrders,
+        totalLines,
+        totalAmount,
+        errorCount: pullResult.errors.length,
+      },
+      sampleOrders,
+      errors: pullResult.errors,
+    };
+  }
+
   async importTransactions(
     outletId: string,
     fileBuffer: Buffer,
     fileName?: string,
     userId?: string,
+    columnMapping?: Record<string, string>,
+    shouldSaveMapping = false,
   ): Promise<{
     importedCount: number;
     skippedCount: number;
     errors: RowError[];
   }> {
-    const pullResult = await this.adapter.pullTransactions({ file: fileBuffer });
-    if (pullResult.items.length === 0 && pullResult.errors.length > 0) {
-      throw new AppException(ErrorCode.SYNC_FILE_INVALID, pullResult.errors[0]?.reason ?? 'Format file transaksi tidak valid');
+    let effectiveMapping = columnMapping;
+    if (effectiveMapping && shouldSaveMapping) {
+      await this.saveMapping(outletId, MappingEntity.HISTORY_IMPORT, effectiveMapping);
+    } else if (!effectiveMapping) {
+      effectiveMapping = await this.getMapping(outletId, MappingEntity.HISTORY_IMPORT);
     }
 
-    const existingItems = await this.prisma.menuItem.findMany({
-      where: { outletId },
-      select: { id: true, name: true, sku: true, olseraProductId: true, price: true },
+    const pullResult = await this.adapter.pullTransactions({
+      file: fileBuffer,
+      columnMapping: effectiveMapping,
     });
+    if (pullResult.items.length === 0 && pullResult.errors.length > 0) {
+      throw new AppException(
+        ErrorCode.SYNC_FILE_INVALID,
+        pullResult.errors[0]?.reason ?? 'Format file transaksi tidak valid',
+      );
+    }
+
+    const refs = pullResult.items.map((t) => t.externalRef);
+    const [existingItems, existingOrderRows] = await Promise.all([
+      this.prisma.menuItem.findMany({
+        where: { outletId },
+        select: { id: true, name: true, sku: true, olseraProductId: true, price: true },
+      }),
+      refs.length > 0
+        ? this.prisma.order.findMany({
+            where: { outletId, externalRef: { in: refs } },
+            select: { externalRef: true },
+          })
+        : Promise.resolve([]),
+    ]);
+
+    const existingRefs = new Set(existingOrderRows.map((o) => o.externalRef).filter(Boolean));
     const itemByOlsera = new Map(existingItems.filter((i) => i.olseraProductId).map((i) => [i.olseraProductId!, i]));
     const itemBySku = new Map(existingItems.filter((i) => i.sku).map((i) => [i.sku!, i]));
     const itemByName = new Map(existingItems.map((i) => [i.name.trim().toLowerCase(), i]));
@@ -387,36 +562,21 @@ export class PosSyncService {
     });
     if (!defaultCategory) {
       defaultCategory = await this.prisma.category.create({
-        data: {
-          outletId,
-          name: 'Umum',
-          sortOrder: 0,
-        },
+        data: { outletId, name: 'Umum', sortOrder: 0 },
       });
     }
 
     let importedCount = 0;
     let skippedCount = 0;
-
-    // Kelompokkan dan lacak prefix nomor pesanan harian
     const dailySeqMap = new Map<string, number>();
 
     for (const tx of pullResult.items) {
-      // Cek idempotensi: bila pesanan dengan externalRef ini sudah pernah diimpor, lewati
-      const existingOrder = await this.prisma.order.findUnique({
-        where: {
-          outletId_externalRef: {
-            outletId,
-            externalRef: tx.externalRef,
-          },
-        },
-      });
-      if (existingOrder) {
+      if (existingRefs.has(tx.externalRef)) {
         skippedCount++;
         continue;
       }
 
-      const ymd = tx.occurredAt.toISOString().slice(2, 10).replace(/-/g, '');
+      const ymd = wibDate(tx.occurredAt).slice(2).replace(/-/g, '');
       const prefix = `OLS-${ymd}-`;
 
       let currentSeq = dailySeqMap.get(prefix);
@@ -502,12 +662,11 @@ export class PosSyncService {
           totalAmount,
           paidAt: tx.occurredAt,
           createdAt: tx.occurredAt,
-          items: {
-            create: orderItemsData,
-          },
+          items: { create: orderItemsData },
         },
       });
 
+      existingRefs.add(tx.externalRef);
       importedCount++;
     }
 

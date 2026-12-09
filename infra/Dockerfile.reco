@@ -5,5 +5,6 @@ WORKDIR /app
 COPY apps/reco/pyproject.toml ./
 RUN uv sync --no-dev --no-install-project
 COPY apps/reco/app ./app
+ENV PORT=8000
 EXPOSE 8000
-CMD ["uv", "run", "--no-dev", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["sh", "-c", "exec uv run --no-dev uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}"]

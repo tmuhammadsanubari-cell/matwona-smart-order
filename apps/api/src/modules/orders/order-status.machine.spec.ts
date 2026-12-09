@@ -25,8 +25,19 @@ const codeOf = (fn: () => void) => {
 };
 
 describe('order status machine [FR-008]', () => {
-  it('mengizinkan pesanan bayar di kasir dikonfirmasi walau belum lunas', () => {
+  it('mengizinkan pesanan bayar di kasir dikonfirmasi walau belum lunas (default / TABLE_SERVICE)', () => {
     expect(() => assertTransition(order(), 'CONFIRMED')).not.toThrow();
+    expect(() => assertTransition(order({ serviceMode: 'TABLE_SERVICE' }), 'CONFIRMED')).not.toThrow();
+  });
+
+  it('SELF_PICKUP_PAGER: menolak konfirmasi pesanan kasir yang belum lunas (FR-026, S3-18)', () => {
+    const unpaid = order({ serviceMode: 'SELF_PICKUP_PAGER', paymentMethod: 'CASHIER', paymentStatus: 'UNPAID' });
+    expect(codeOf(() => assertTransition(unpaid, 'CONFIRMED'))).toBe(ErrorCode.PAYMENT_NOT_COMPLETED);
+    expect(allowedNextStatuses(unpaid)).toEqual(['CANCELLED']);
+
+    const paid = order({ serviceMode: 'SELF_PICKUP_PAGER', paymentMethod: 'CASHIER', paymentStatus: 'PAID' });
+    expect(() => assertTransition(paid, 'CONFIRMED')).not.toThrow();
+    expect(allowedNextStatuses(paid)).toEqual(['CONFIRMED', 'CANCELLED']);
   });
 
   it('menolak konfirmasi pesanan QRIS yang belum lunas', () => {

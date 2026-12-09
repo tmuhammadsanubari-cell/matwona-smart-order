@@ -16,6 +16,10 @@ export interface ExternalProduct {
   price: number; // Rupiah integer
   stock?: number | null;
   isActive?: boolean;
+  /** S3-26 (FR-027): kolom varian opsional dari CSV produk. */
+  variantGroup?: string | null;
+  variantLabel?: string | null;
+  spiceLevel?: string | null;
 }
 
 export interface ExternalTransactionLine {
@@ -44,6 +48,7 @@ export interface RowError {
 export interface PullResult<T> {
   items: T[];
   errors: RowError[];
+  warnings?: string[];
 }
 
 /** Pesanan digital yang sudah lunas, siap dikirim/diekspor ke POS. */

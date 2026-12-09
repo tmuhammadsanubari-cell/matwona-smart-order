@@ -1,6 +1,13 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { SocketEvent, socketRoom } from 'shared';
-import type { OrderCreatedEvent, OrderUpdatedEvent, PaymentUpdatedEvent, StaffOrderDto, StockReminderEvent } from 'shared';
+import type {
+  OrderCreatedEvent,
+  OrderUpdatedEvent,
+  PaymentUpdatedEvent,
+  PrintTicketsEvent,
+  StaffOrderDto,
+  StockReminderEvent,
+} from 'shared';
 import type { Namespace } from 'socket.io';
 
 /**
@@ -36,6 +43,11 @@ export class RealtimeService {
 
   stockReminder(outletId: string, payload: StockReminderEvent) {
     this.emit(socketRoom.cashier(outletId), SocketEvent.STOCK_REMINDER, payload);
+  }
+
+  /** Pancarkan tiket cetak (ESC/POS base64 + plainText) ke kasir & agen cetak lokal (FR-024, S3-20/S3-21). */
+  printTickets(outletId: string, payload: PrintTicketsEvent) {
+    this.emit(socketRoom.cashier(outletId), SocketEvent.PRINT_TICKETS, payload);
   }
 
   private emit(room: string, event: SocketEvent, payload: unknown) {

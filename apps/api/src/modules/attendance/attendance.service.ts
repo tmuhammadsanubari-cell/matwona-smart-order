@@ -5,10 +5,21 @@ import type { AttendanceClockInput, StaffAttendanceDto, StaffPinOptionDto } from
 import { AppException } from '../../common/app.exception.js';
 import { wibDate, wibDayRange } from '../../common/wib.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
+import { RateLimitService } from '../../redis/rate-limit.service.js';
+
+/** Batas percobaan PIN absensi salah (FR-030, S3-25, NFR-006): 5× per 10 menit per staf. */
+export const PIN_MAX_FAILED_ATTEMPTS = 5;
+export const PIN_LOCK_WINDOW_SECONDS = 600;
+export const pinRateLimitKey = (outletId: string, userId: string) => `rl:attendance:pin:${outletId}:${userId}`;
+
+const isUniqueViolation = (e: unknown) => (e as { code?: string } | null)?.code === 'P2002';
 
 @Injectable()
 export class AttendanceService {
-  constructor(@Inject(PrismaService) private readonly prisma: PrismaService) {}
+  constructor(
+    @Inject(PrismaService) private readonly prisma: PrismaService,
+    @Inject(RateLimitService) private readonly rateLimit: RateLimitService,
+  ) {}
 
   async listStaffOptions(outletId: string): Promise<StaffPinOptionDto[]> {
     const [users, openShifts] = await Promise.all([
@@ -54,44 +65,77 @@ export class AttendanceService {
       throw new AppException(ErrorCode.VALIDATION_ERROR, 'PIN absensi untuk staf ini belum diatur oleh Admin.');
     }
 
+    const rlKey = pinRateLimitKey(outletId, user.id);
+    const priorFailures = await this.rateLimit.getCount(rlKey);
+    if (priorFailures >= PIN_MAX_FAILED_ATTEMPTS) {
+      throw new AppException(
+        ErrorCode.RATE_LIMITED,
+        'Terlalu banyak percobaan PIN salah (maks. 5× dalam 10 menit). Silakan coba lagi nanti.',
+      );
+    }
+
     const ok = await bcrypt.compare(input.pin.trim(), user.pinHash);
     if (!ok) {
+      const stillAllowed = await this.rateLimit.hit(rlKey, PIN_MAX_FAILED_ATTEMPTS, PIN_LOCK_WINDOW_SECONDS);
+      if (!stillAllowed) {
+        throw new AppException(
+          ErrorCode.RATE_LIMITED,
+          'Terlalu banyak percobaan PIN salah (maks. 5× dalam 10 menit). Silakan coba lagi nanti.',
+        );
+      }
       throw new AppException(ErrorCode.UNAUTHORIZED, 'PIN absensi salah. Silakan coba lagi.');
     }
 
-    const open = await this.prisma.staffAttendance.findFirst({
-      where: { outletId, userId: user.id, clockOutAt: null },
-      orderBy: { clockInAt: 'desc' },
-    });
+    await this.rateLimit.reset(rlKey);
 
-    if (input.action === 'IN') {
-      if (open) {
-        throw new AppException(ErrorCode.VALIDATION_ERROR, `${user.name} sudah melakukan absen masuk dan belum absen pulang.`);
-      }
-      const created = await this.prisma.staffAttendance.create({
-        data: {
-          outletId,
-          userId: user.id,
-          note: input.note?.trim() || null,
-        },
-        include: { user: { select: { name: true, role: true } } },
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        const open = await tx.staffAttendance.findFirst({
+          where: { outletId, userId: user.id, clockOutAt: null },
+          orderBy: { clockInAt: 'desc' },
+        });
+
+        if (input.action === 'IN') {
+          if (open) {
+            throw new AppException(
+              ErrorCode.VALIDATION_ERROR,
+              `${user.name} sudah melakukan absen masuk dan belum absen pulang.`,
+            );
+          }
+          const created = await tx.staffAttendance.create({
+            data: {
+              outletId,
+              userId: user.id,
+              note: input.note?.trim() || null,
+            },
+            include: { user: { select: { name: true, role: true } } },
+          });
+          return this.toDto(created);
+        }
+
+        if (!open) {
+          throw new AppException(ErrorCode.VALIDATION_ERROR, `${user.name} belum melakukan absen masuk.`);
+        }
+
+        const updated = await tx.staffAttendance.update({
+          where: { id: open.id },
+          data: {
+            clockOutAt: new Date(),
+            ...(input.note ? { note: input.note.trim() } : {}),
+          },
+          include: { user: { select: { name: true, role: true } } },
+        });
+        return this.toDto(updated);
       });
-      return this.toDto(created);
+    } catch (err) {
+      if (isUniqueViolation(err)) {
+        throw new AppException(
+          ErrorCode.VALIDATION_ERROR,
+          `${user.name} sudah melakukan absen masuk dan belum absen pulang.`,
+        );
+      }
+      throw err;
     }
-
-    if (!open) {
-      throw new AppException(ErrorCode.VALIDATION_ERROR, `${user.name} belum melakukan absen masuk.`);
-    }
-
-    const updated = await this.prisma.staffAttendance.update({
-      where: { id: open.id },
-      data: {
-        clockOutAt: new Date(),
-        ...(input.note ? { note: input.note.trim() } : {}),
-      },
-      include: { user: { select: { name: true, role: true } } },
-    });
-    return this.toDto(updated);
   }
 
   async listLogs(outletId: string, from?: string, to?: string, userId?: string): Promise<StaffAttendanceDto[]> {

@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Inject, Patch, Post } from '@nestjs/common';
+import { Body, Controller, Get, Inject, Param, Patch, Post } from '@nestjs/common';
 import { outletSettingsUpdateSchema } from 'shared';
 import type {
   ApiSuccess,
@@ -6,9 +6,10 @@ import type {
   OutletSettingsDto,
   OutletSettingsUpdateInput,
   PrintStationResult,
+  PublicOutletInfoDto,
 } from 'shared';
 import { z } from 'zod';
-import { Roles } from '../../common/decorators/auth.decorators.js';
+import { Public, Roles } from '../../common/decorators/auth.decorators.js';
 import { CurrentUser } from '../../common/decorators/current-user.decorator.js';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe.js';
 import type { NotificationTestResult } from '../notifications/notifications.service.js';
@@ -17,6 +18,18 @@ import { OutletService, type CashierOperationalInfo } from './outlet.service.js'
 const testPrinterBodySchema = z.object({
   stationId: z.string().trim().min(1).max(40),
 });
+
+/** Informasi publik outlet untuk landing page (FR-012). */
+@Public()
+@Controller('public/outlets')
+export class PublicOutletsController {
+  constructor(@Inject(OutletService) private readonly outlet: OutletService) {}
+
+  @Get(':slug')
+  async getBySlug(@Param('slug') slug: string): Promise<ApiSuccess<PublicOutletInfoDto>> {
+    return { success: true, data: await this.outlet.getPublicBySlug(slug) };
+  }
+}
 
 @Controller('outlet')
 export class OutletController {

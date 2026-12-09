@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { MenuModule } from '../menu/menu.module.js';
 import { MockOlseraAdapter } from './adapters/mock-olsera.adapter.js';
 import { OlseraCsvAdapter } from './adapters/olsera-csv.adapter.js';
+import { OlseraOpenApiProbeAdapter } from './adapters/olsera-openapi-probe.adapter.js';
 import { POS_SYNC_ADAPTER, PosSyncAdapter } from './adapters/pos-sync.adapter.js';
 import { PosSyncController } from './pos-sync.controller.js';
 import { PosSyncService } from './pos-sync.service.js';
@@ -16,6 +17,7 @@ import { OlseraTestService } from './olsera-test.service.js';
   controllers: [PosSyncController],
   providers: [
     PosSyncService,
+    OlseraOpenApiProbeAdapter,
     OlseraTestService,
     {
       provide: POS_SYNC_ADAPTER,

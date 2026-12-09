@@ -86,7 +86,13 @@ beforeAll(async () => {
   const passwordHash = await bcrypt.hash(PASSWORD, 4);
   for (const key of ['a', 'b']) {
     const outlet = await prisma.outlet.create({
-      data: { slug: `e2e-${run}-staff-${key}`, name: `Outlet ${key}`, address: '-', openingHours: {} },
+      data: {
+        slug: `e2e-${run}-staff-${key}`,
+        name: `Outlet ${key}`,
+        address: '-',
+        openingHours: {},
+        serviceMode: 'TABLE_SERVICE',
+      },
     });
     outletIds.push(outlet.id);
     await prisma.user.create({
@@ -258,5 +264,32 @@ describe('Pesanan kasir (e2e) — FR-006, FR-008', () => {
     const order = await placeOrder();
     const res = await kasir.postWithoutCsrf(`/api/orders/${order.id}/mark-paid`);
     expect(res.status).toBe(403);
+  });
+
+  it('SELF_PICKUP_PAGER: wajib lunas sebelum CONFIRMED dan mark-paid menyimpan pagerNumber (FR-026, S3-18, S3-19)', async () => {
+    const outletId = outletIds[0]!;
+    await prisma.outlet.update({ where: { id: outletId }, data: { serviceMode: 'SELF_PICKUP_PAGER' } });
+    try {
+      const order = await placeOrder('CASHIER', 1);
+      expect(order.allowedNextStatuses).toEqual(['CANCELLED']);
+
+      const blocked = await kasir.patch(`/api/orders/${order.id}/status`, { status: 'CONFIRMED' });
+      expect(blocked.status).toBe(409);
+      expect(blocked.body.error.code).toBe(ErrorCode.PAYMENT_NOT_COMPLETED);
+
+      const paid = await kasir.post(`/api/orders/${order.id}/mark-paid`, { pagerNumber: 'P-12' });
+      expect(paid.status).toBe(201);
+      expect(paid.body.data).toMatchObject({
+        paymentStatus: 'PAID',
+        pagerNumber: 'P-12',
+        allowedNextStatuses: ['CONFIRMED', 'CANCELLED'],
+      });
+
+      const confirmed = await kasir.patch(`/api/orders/${order.id}/status`, { status: 'CONFIRMED' });
+      expect(confirmed.status).toBe(200);
+      expect(confirmed.body.data.status).toBe('CONFIRMED');
+    } finally {
+      await prisma.outlet.update({ where: { id: outletId }, data: { serviceMode: 'TABLE_SERVICE' } });
+    }
   });
 });

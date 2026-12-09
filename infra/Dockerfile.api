@@ -14,8 +14,10 @@ RUN pnpm --filter shared build && pnpm --filter api prisma:generate && pnpm --fi
 
 FROM base AS runtime
 ENV NODE_ENV=production
+ENV PORT=8080
 WORKDIR /repo
-COPY --from=build /repo /repo
+COPY --from=build --chown=node:node /repo /repo
+USER node
 WORKDIR /repo/apps/api
-EXPOSE 4000
-CMD ["node", "dist/main.js"]
+EXPOSE 8080
+CMD ["sh", "-c", "if [ \"$RUN_MIGRATIONS_ON_START\" = \"true\" ]; then npx prisma migrate deploy; fi && exec node dist/main.js"]

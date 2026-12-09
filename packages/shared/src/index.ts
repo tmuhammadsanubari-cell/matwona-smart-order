@@ -12,3 +12,5 @@ export * from './schemas/staff.schema.js';
 export * from './schemas/recommendation.schema.js';
 export * from './schemas/outlet.schema.js';
 export * from './schemas/pos-sync.schema.js';
+export * from './schemas/promo.schema.js';
+export * from './schemas/analytics.schema.js';

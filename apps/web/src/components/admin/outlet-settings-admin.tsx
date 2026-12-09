@@ -64,7 +64,8 @@ function OutletSettingsForm({ initial }: { initial: OutletSettingsDto }) {
   const [telegramBotToken, setTelegramBotToken] = useState('');
   const [tokenEdited, setTokenEdited] = useState(false);
   const [telegramChatId, setTelegramChatId] = useState(initial.telegramChatId ?? '');
-  const [whatsappWebhookUrl, setWhatsappWebhookUrl] = useState(initial.whatsappWebhookUrl ?? '');
+  const [whatsappWebhookUrl, setWhatsappWebhookUrl] = useState('');
+  const [webhookEdited, setWebhookEdited] = useState(false);
 
   const [printerTestResult, setPrinterTestResult] = useState<PrintStationResult | null>(null);
   const [notifTestResult, setNotifTestResult] = useState<NotificationTestResult | null>(null);
@@ -173,9 +174,9 @@ function OutletSettingsForm({ initial }: { initial: OutletSettingsDto }) {
       serviceMode,
       stockReminderHours,
       telegramChatId: telegramChatId.trim() || null,
-      whatsappWebhookUrl: whatsappWebhookUrl.trim() || null,
       printerStations: sanitizedStations,
       ...(tokenEdited ? { telegramBotToken: telegramBotToken.trim() || null } : {}),
+      ...(webhookEdited ? { whatsappWebhookUrl: whatsappWebhookUrl.trim() || null } : {}),
     };
 
     saveMutation.mutate(payload);
@@ -459,13 +460,32 @@ function OutletSettingsForm({ initial }: { initial: OutletSettingsDto }) {
 
         <div className="mt-3">
           <Input
-            label="WhatsApp Webhook URL (Opsional)"
+            label="WhatsApp Webhook URL (Opsional, wajib HTTPS)"
             type="url"
-            placeholder="https://hook.example.com/wa-matwona"
+            placeholder={
+              initial.whatsappWebhookUrlConfigured && !webhookEdited
+                ? `Tersimpan (${initial.whatsappWebhookUrlMasked ?? 'https://••••'})`
+                : 'https://hook.example.com/wa-matwona'
+            }
             value={whatsappWebhookUrl}
-            onChange={(e) => setWhatsappWebhookUrl(e.target.value)}
-            hint="Endpoint HTTP POST JSON untuk relay gateway WhatsApp (Fonnte, Wablas, n8n, dll)."
+            onChange={(e) => {
+              setWebhookEdited(true);
+              setWhatsappWebhookUrl(e.target.value);
+            }}
+            hint="Endpoint HTTPS publik POST JSON untuk relay gateway WhatsApp. Biarkan kosong jika tidak mengubah URL tersimpan."
           />
+          {initial.whatsappWebhookUrlConfigured && (
+            <button
+              type="button"
+              onClick={() => {
+                setWebhookEdited(true);
+                setWhatsappWebhookUrl('');
+              }}
+              className="mt-1 text-xs font-bold text-danger hover:underline"
+            >
+              Hapus Webhook Tersimpan
+            </button>
+          )}
         </div>
 
         {notifTestResult && (

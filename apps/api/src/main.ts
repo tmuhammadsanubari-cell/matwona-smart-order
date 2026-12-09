@@ -13,9 +13,10 @@ async function bootstrap() {
   app.useWebSocketAdapter(ioAdapter);
   app.enableShutdownHooks();
 
-  const port = Number(process.env.APP_PORT ?? 4000);
-  await app.listen(port);
-  console.log(`API berjalan di http://localhost:${port}`);
+  // Cloud Run menyuntikkan env PORT; lokal memakai APP_PORT (default 4000).
+  const port = Number(process.env.PORT ?? process.env.APP_PORT ?? 4000);
+  await app.listen(port, '0.0.0.0');
+  console.log(`API berjalan di http://0.0.0.0:${port}`);
 }
 
 await bootstrap();

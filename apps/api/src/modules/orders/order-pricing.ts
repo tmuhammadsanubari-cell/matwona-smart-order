@@ -1,7 +1,8 @@
 import { ErrorCode } from 'shared';
 import type { CreateOrderInput } from 'shared';
 import { AppException } from '../../common/app.exception.js';
-import type { MenuItem } from '../../generated/prisma/client.js';
+import { wibDayOfWeek } from '../../common/wib.js';
+import type { MenuItem, Prisma } from '../../generated/prisma/client.js';
 
 type PricedMenuItem = Pick<MenuItem, 'id' | 'name' | 'price' | 'stock' | 'isAvailable' | 'isArchived'>;
 
@@ -9,6 +10,7 @@ export interface OrderLine {
   menuItemId: string;
   itemNameSnapshot: string;
   quantity: number;
+  discountedQuantity: number;
   unitPrice: number;
   discountAmount: number;
   lineTotal: number;
@@ -100,9 +102,8 @@ export function priceOrder(
     return sum + item.price * line.quantity;
   }, 0);
 
-  // Filter promo yang aktif hari ini, memenuhi syarat minimal belanja, dan kuota masih cukup
-  // 1 = Senin ... 7 = Minggu
-  const dayOfWeek = currentDate.getDay() === 0 ? 7 : currentDate.getDay();
+  // Filter promo yang aktif hari ini (WIB: 1 = Senin ... 7 = Minggu, fix QA #102), memenuhi minPurchase, & kuota cukup
+  const dayOfWeek = wibDayOfWeek(currentDate);
   const remainingQuota = new Map<string, number>();
   const eligiblePromos = activePromos.filter((p) => {
     const dayMatches = p.activeDays.length === 0 || p.activeDays.includes(dayOfWeek);
@@ -163,6 +164,7 @@ export function priceOrder(
       menuItemId: item.id,
       itemNameSnapshot: item.name,
       quantity: line.quantity,
+      discountedQuantity: bestPromoId ? bestDiscountedQty : 0,
       unitPrice: item.price,
       discountAmount: finalDiscount,
       lineTotal: lineGross - finalDiscount,
@@ -188,4 +190,45 @@ export function priceOrder(
     stockDecrements,
     ...(promoUsageIncrements.size > 0 ? { promoUsageIncrements } : {}),
   };
+}
+
+/**
+ * Kembalikan kuota promo sesuai jumlah porsi yang benar-benar didiskon (`discountedQuantity`),
+ * bukan seluruh `quantity` baris (FR-020, S3-17, fix QA #109).
+ */
+export async function restorePromoQuota(
+  tx: { promo?: Pick<Prisma.TransactionClient['promo'], 'updateMany'> },
+  items: ReadonlyArray<{
+    promoId?: string | null;
+    quantity: number;
+    discountedQuantity?: number | null;
+    discountAmount?: number;
+  }>,
+): Promise<void> {
+  if (!tx.promo?.updateMany) return;
+  const byPromo = new Map<string, number>();
+  for (const item of items) {
+    if (!item.promoId) continue;
+    const used =
+      item.discountedQuantity != null && item.discountedQuantity > 0
+        ? item.discountedQuantity
+        : item.discountedQuantity === 0 && (item.discountAmount ?? 0) === 0
+          ? 0
+          : item.quantity;
+    if (used > 0) {
+      byPromo.set(item.promoId, (byPromo.get(item.promoId) ?? 0) + used);
+    }
+  }
+  for (const [promoId, qty] of [...byPromo].sort(([a], [b]) => a.localeCompare(b))) {
+    const res = await tx.promo.updateMany({
+      where: { id: promoId, usedQuantity: { gte: qty } },
+      data: { usedQuantity: { decrement: qty } },
+    });
+    if (res && res.count === 0) {
+      await tx.promo.updateMany({
+        where: { id: promoId, usedQuantity: { gt: 0 } },
+        data: { usedQuantity: 0 },
+      });
+    }
+  }
 }

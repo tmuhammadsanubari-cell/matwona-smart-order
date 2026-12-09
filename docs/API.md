@@ -16,6 +16,7 @@ Header khusus:
 | Status | Method | Endpoint | Auth |
 |---|---|---|---|
 | ✅ | GET | `/health` | publik |
+| ✅ | GET | `/health/ready` | publik |
 
 ## Auth (FR-009)
 | Status | Method | Endpoint | Auth |
@@ -36,11 +37,12 @@ Catatan implementasi (S1-01):
 ## Publik (FR-001…007, FR-012, FR-015)
 | Status | Method | Endpoint | Auth |
 |---|---|---|---|
-| ⬜ | GET | `/public/outlets/:slug` | publik |
+| ✅ | GET | `/public/outlets/:slug` | publik |
 | ✅ | GET | `/public/outlets/:slug/menu` | publik |
-| ⬜ | GET | `/public/outlets/:slug/promos` | publik |
+| ✅ | GET | `/public/outlets/:slug/promos` | publik |
 | ✅ | GET | `/public/tables/:token` | publik |
 | ✅ | POST | `/public/orders` | table token |
+| ✅ | POST | `/public/orders/preview` | table token |
 | ✅ | GET | `/public/orders/:code` | table token |
 | ✅ | POST | `/public/orders/:code/pay` | table token |
 | ✅ | GET | `/public/recommendations` | publik |
@@ -62,6 +64,9 @@ Catatan implementasi (S1-06):
 Catatan implementasi (S3-11, S3-12, S3-17; `fc6dbba`):
 - `GET /public/outlets/:slug/menu` sekarang juga mengembalikan `outlet.qrisEnabled` dan `outlet.serviceMode` (`SELF_PICKUP_PAGER` | `TABLE_SERVICE`) agar checkout menyembunyikan QRIS dan halaman status menampilkan instruksi yang sesuai (FR-026).
 - Item menu publik memuat `variantGroup`, `variantLabel`, `spiceLevel` (null bila bukan varian). Web mengelompokkan item ber-`variantGroup` sama dalam satu kategori menjadi satu kartu (FR-027). `stock` hanya dikirim bila stok dilacak dan tersisa 1–5 (untuk label "sisa sedikit").
+- `GET /public/outlets/:slug` → `PublicOutletInfoDto` (nama, tagline, alamat, WhatsApp, koordinat, jam buka, `qrisEnabled`, `serviceMode`; tanpa token/rahasia).
+- `GET /public/outlets/:slug/promos` → `PublicPromoDto[]` (promo aktif sesuai tanggal kalender WIB `wibDateOnly` dan kuota tersisa > 0).
+- `POST /public/orders/preview` (header `X-Table-Token`, body `{ items }`) → `OrderPricePreviewDto` (pratinjau subtotal, diskon promo WIB, total tanpa membuat pesanan atau mengurangi stok).
 - `POST /public/orders` dengan `paymentMethod = "QRIS"` saat outlet mematikan QRIS → 400 `VALIDATION_ERROR` "Pembayaran QRIS saat ini dinonaktifkan untuk outlet ini. Silakan bayar di kasir."
 - Promo dengan kuota (`maxQuantity`) hanya berlaku bila sisa kuota > 0; diskon dihitung paling banyak sebanyak sisa kuota, lalu `usedQuantity` bertambah dalam transaksi yang sama. Kuota dikembalikan saat pesanan dibatalkan kasir atau QRIS kedaluwarsa.
 - Setelah pesanan dibuat, notifikasi ke Telegram/webhook WhatsApp dikirim non-blocking (FR-029); bila ada item yang stoknya turun ke ≤ 5, peringatan stok ikut dikirim.
@@ -86,20 +91,20 @@ Catatan implementasi (S2-01, S2-02):
 | ✅ | POST | `/orders/:id/mark-paid` | CASHIER, ADMIN |
 | ✅ | POST | `/orders/:id/cancel` | CASHIER, ADMIN |
 | ✅ | GET | `/orders/:id/tickets` | CASHIER, ADMIN |
-| 🟨 | POST | `/orders/:id/print` | CASHIER, ADMIN |
+| ✅ | POST | `/orders/:id/print` | CASHIER, ADMIN |
 
-Catatan implementasi (S3-13, cetak per station, FR-024):
-- `GET /orders/:id/tickets` → `SplitPrintTicket[]`: tiket pertama selalu struk kasir (station `cashier`, berisi harga, subtotal, diskon, total, metode & status bayar, dan baris "Self Pick-up (Ambil Pager)" pada mode `SELF_PICKUP_PAGER`); lalu satu tiket per station lain yang memiliki item (`kitchen`, `bar`, …) tanpa harga, dengan catatan item. Station item = `categories.printerStation`. Station nonaktif dilewati. Setiap tiket punya `plainText` siap cetak dan info printer (`type`, `host`, `port`). Pesanan outlet lain → 404.
-- `POST /orders/:id/print` body opsional `{ stationId }` (tanpa body = semua tiket) → `PrintStationResult[]` (`{ stationId, stationName, type, success, message }`). Tipe `NETWORK_LAN` dikirim sebagai ESC/POS lewat TCP ke `host:port` (default 9100, timeout 2,5 dtk); gagal tidak melempar error, cukup `success: false` + pesan. Tipe `BROWSER`/`BLUETOOTH` hanya mengembalikan `success: true` karena dicetak lewat dialog cetak perangkat kasir. `stationId` tidak ada di pesanan → 404.
-- ⚠️ Pengiriman TCP dilakukan dari server API, sehingga hanya berfungsi bila API berjalan di jaringan yang sama dengan printer. Setelah deploy ke Cloud Run perlu agen cetak lokal (S3-20). Cetak masih dipicu manual; cetak otomatis menyusul (S3-21).
+Catatan implementasi (S3-13, S3-20, S3-21, cetak per station, FR-024):
+- `GET /orders/:id/tickets` → `SplitPrintTicket[]`: tiket pertama selalu struk kasir (station `cashier`, berisi harga, subtotal, diskon, total, metode & status bayar, `pagerNumber` bila ada, dan baris "Self Pick-up (Ambil Pager)" pada mode `SELF_PICKUP_PAGER`); lalu satu tiket per station lain yang memiliki item (`kitchen`, `bar`, …) tanpa harga, dengan catatan item & nomor pager. Station item = `categories.printerStation`. Station nonaktif dilewati. Setiap tiket punya `plainText` siap cetak dan info printer (`type`, `host`, `port`). Pesanan outlet lain → 404.
+- `POST /orders/:id/print` body opsional `{ stationId?, mode?: "auto"|"direct"|"agent" }` (tanpa body = semua tiket) → `PrintStationResult[]` (`{ stationId, stationName, type, success, message, dispatchedVia? }`). Tipe `NETWORK_LAN` dibatasi hanya ke IP privat LAN (`192.168.x.x`, `10.x.x.x`, `172.16–31.x.x`) port `9100`. Bila `mode = "agent"` atau env `PRINT_DISPATCH_MODE=agent`, tiket (beserta `escPosBase64`) dipancarkan lewat event Socket.IO `print.tickets` untuk agen cetak lokal (`tools/print-agent/`); selain itu dikirim langsung via TCP (timeout 2,5 dtk). Gagal tidak melempar error, cukup `success: false` + pesan. `stationId` tidak ada di pesanan → 404.
+- **Cetak otomatis (S3-21):** server memancarkan `print.tickets` secara non-blocking saat pesanan lunas (`AUTO_PAID`, mode `SELF_PICKUP_PAGER`) atau saat dikonfirmasi (`AUTO_CONFIRMED`, mode `TABLE_SERVICE`). Untuk deploy Cloud Run, jalankan `tools/print-agent/agent.mjs` di perangkat kasir dalam jaringan LAN outlet (S3-20).
 
-Catatan implementasi (S1-07):
-- Semua endpoint mengembalikan `StaffOrderDto` = `PublicOrderDto` + `{ id, customerPhone, cancelReason, paidAt, updatedAt, allowedNextStatuses, canMarkPaid }`. UI kasir cukup menampilkan tombol sesuai `allowedNextStatuses` (sudah memperhitungkan syarat bayar) dan `canMarkPaid`.
+Catatan implementasi (S1-07, S3-18, S3-19):
+- Semua endpoint mengembalikan `StaffOrderDto` = `PublicOrderDto` (memuat `pagerNumber` & `serviceMode`) + `{ id, customerPhone, cancelReason, paidAt, updatedAt, allowedNextStatuses, canMarkPaid }`. UI kasir cukup menampilkan tombol sesuai `allowedNextStatuses` (sudah memperhitungkan syarat bayar) dan `canMarkPaid`.
 - Hanya pesanan outlet staf dengan `source = DIGITAL`; pesanan outlet lain → 404 `NOT_FOUND`.
 - `GET /orders?status=&from=YYYY-MM-DD&to=YYYY-MM-DD&q=` → terbaru dulu, maks. 200. Tanggal dalam WIB, inklusif; tanpa `from`/`to` = hari ini (WIB). `q` mencocokkan sebagian kode pesanan atau label meja persis (tanpa beda huruf besar/kecil). `from > to` → 400.
-- `PATCH /orders/:id/status` body `{ status: CONFIRMED|PREPARING|SERVED|COMPLETED }`. Aturan dari `order-status.machine.ts`: transisi tidak sah → 409 `INVALID_STATUS_TRANSITION`; QRIS belum lunas → CONFIRMED atau belum lunas → COMPLETED → 409 `PAYMENT_NOT_COMPLETED`. Kasir pertama yang memproses dicatat di `handledByUserId`.
-- `POST /orders/:id/mark-paid` (tanpa body) hanya untuk `paymentMethod = CASHIER`, `paymentStatus = UNPAID`, dan belum batal; selain itu 409 `INVALID_STATUS_TRANSITION`. Mengisi `paymentStatus = PAID`, `paidByUserId`, `paidAt`, dan mencatat baris `payments` (`provider = CASHIER`).
-- `POST /orders/:id/cancel` body `{ reason }` (5–200 karakter). Hanya dari NEW/CONFIRMED. Stok item yang dilacak dikembalikan dalam transaksi yang sama lalu cache menu di-invalidate. Status bayar tidak diubah (pembatalan transaksi Midtrans menyusul di S2).
+- `PATCH /orders/:id/status` body `{ status: CONFIRMED|PREPARING|SERVED|COMPLETED }`. Aturan dari `order-status.machine.ts`: transisi tidak sah → 409 `INVALID_STATUS_TRANSITION`; QRIS belum lunas → CONFIRMED, bayar di kasir belum lunas → CONFIRMED pada mode `SELF_PICKUP_PAGER` (S3-18), atau belum lunas → COMPLETED → 409 `PAYMENT_NOT_COMPLETED`. Kasir pertama yang memproses dicatat di `handledByUserId`.
+- `POST /orders/:id/mark-paid` body opsional `{ pagerNumber? }` (maks. 20 karakter, S3-19) hanya untuk `paymentMethod = CASHIER`, `paymentStatus = UNPAID`, dan belum batal; selain itu 409 `INVALID_STATUS_TRANSITION`. Mengisi `paymentStatus = PAID`, `paidByUserId`, `paidAt`, `pagerNumber` (bila diisi), dan mencatat baris `payments` (`provider = CASHIER`).
+- `POST /orders/:id/cancel` body `{ reason }` (5–200 karakter). Hanya dari NEW/CONFIRMED. Stok item yang dilacak dan kuota promo (sesuai `order_items.discounted_quantity`, S3-17) dikembalikan dalam transaksi yang sama lalu cache menu di-invalidate.
 - Perubahan dilakukan bersyarat pada status saat dibaca: bila dua kasir mengubah pesanan yang sama bersamaan, yang kalah mendapat 409 `INVALID_STATUS_TRANSITION` ("muat ulang") dan stok tidak dikembalikan dua kali.
 - Setiap perubahan memancarkan `order.updated` (status/batal) atau `payment.updated` (tandai lunas) ke room kasir & pesanan (S1-08).
 
@@ -155,71 +160,81 @@ Catatan implementasi (S2-04):
 | Status | Method | Endpoint | Auth |
 |---|---|---|---|
 | ✅ | GET/POST | `/promos` | ADMIN |
+| ✅ | PUT | `/promos/:id` | ADMIN |
 | ✅ | PATCH | `/promos/:id/toggle` | ADMIN |
 | ✅ | DELETE | `/promos/:id` | ADMIN |
 | ✅ | GET | `/staff` | ADMIN |
 | ✅ | POST | `/staff` | ADMIN |
 | ✅ | PATCH | `/staff/:id/toggle` | ADMIN |
 | ✅ | PATCH | `/staff/:id/password` | ADMIN |
-| 🟨 | PATCH | `/staff/:id/pin` | ADMIN |
+| ✅ | PATCH | `/staff/:id/pin` | ADMIN |
 | ✅ | DELETE | `/staff/:id` | ADMIN |
 
-Catatan implementasi (koreksi 28 Nov):
-- **Tidak ada `PUT /promos/:id`** (sebelumnya tercatat ✅). Promo hanya bisa dibuat, diaktif/nonaktifkan (`PATCH /promos/:id/toggle`), dan dihapus. Mengubah isi promo = hapus lalu buat ulang, atau tambahkan endpoint update di PR berikutnya.
-- `POST /promos` body `{ title, description?, discountType: "PERCENT"|"NOMINAL", discountValue, minPurchase?, maxQuantity?, startsOn?, endsOn?, menuItemIds? }`. `maxQuantity` ≤ 0 atau kosong = tanpa kuota. Response `PromoDto` memuat `maxQuantity` dan `usedQuantity`. Body belum divalidasi skema Zod.
-- `POST /staff` menerima `pin` opsional (4–6 digit). `PATCH /staff/:id/pin` body `{ pin }` (4–6 digit, skema `setStaffPinSchema`) → `StaffDto` dengan `hasPin`. PIN disimpan sebagai hash bcrypt (FR-030).
+Catatan implementasi (diperbarui 9 Des):
+- `PUT /promos/:id` menerima perubahan parsial (`updatePromoSchema`, Zod): judul, deskripsi, banner HTTPS, tipe/nilai diskon (PERCENT maks. 100), minimal belanja, kuota, hari aktif, tanggal mulai–selesai (`startsOn <= endsOn`), status aktif, dan `menuItemIds` milik outlet.
+- `POST /promos` divalidasi `createPromoSchema` (Zod): `{ title (2–80), description? (≤ 300), bannerUrl? (HTTPS), discountType: "PERCENT"|"NOMINAL", discountValue (int > 0; maks. 100 untuk PERCENT), minPurchase? (int ≥ 0), maxQuantity? (int ≥ 1 atau null), activeDays? (1–7), startsOn? (YYYY-MM-DD), endsOn? (YYYY-MM-DD ≥ startsOn), menuItemIds? (UUID milik outlet) }`. Response `PromoDto` memuat `bannerUrl`, `maxQuantity`, dan `usedQuantity`.
+- `POST /staff` divalidasi `createStaffSchema` (Zod), menerima `pin` opsional (4–6 digit). `PATCH /staff/:id/pin` body `{ pin }` (4–6 digit, skema `setStaffPinSchema`) → `StaffDto` dengan `hasPin`. Password & PIN di-hash bcrypt memakai `BCRYPT_COST` dari env (FR-030).
 
 ## Outlet & Operasional (FR-024, FR-026, FR-028, FR-029)
 | Status | Method | Endpoint | Auth |
 |---|---|---|---|
-| 🟨 | GET | `/outlet/settings` | ADMIN |
-| 🟨 | PATCH | `/outlet/settings` | ADMIN |
-| 🟨 | POST | `/outlet/notifications/test` | ADMIN |
-| 🟨 | POST | `/outlet/printers/test` | ADMIN |
-| 🟨 | GET | `/outlet/cashier-info` | CASHIER, ADMIN |
-| 🟨 | POST | `/outlet/stock-reminder/ping` | CASHIER, ADMIN |
+| ✅ | GET | `/outlet/settings` | ADMIN |
+| ✅ | PATCH | `/outlet/settings` | ADMIN |
+| ✅ | POST | `/outlet/notifications/test` | ADMIN |
+| ✅ | POST | `/outlet/printers/test` | ADMIN |
+| ✅ | GET | `/outlet/cashier-info` | CASHIER, ADMIN |
+| ✅ | POST | `/outlet/stock-reminder/ping` | CASHIER, ADMIN |
 
-Catatan implementasi (S3-11, S3-13, S3-14, S3-15; `fc6dbba`, modul belum punya test):
-- `GET /outlet/settings` → `OutletSettingsDto`: `{ id, slug, name, qrisEnabled, serviceMode, stockReminderHours, telegramBotTokenConfigured, telegramBotTokenMasked, telegramChatId, whatsappWebhookUrl, printerStations }`. Bot token Telegram **tidak pernah** dikirim utuh (hanya `abcd••••wxyz`). `printerStations` kosong di DB → daftar default (`cashier` BROWSER, `kitchen` NETWORK_LAN 192.168.1.200:9100, `bar` BLUETOOTH).
-- `PATCH /outlet/settings` body parsial (skema `outletSettingsUpdateSchema`, minimal satu field): `qrisEnabled`, `serviceMode`, `stockReminderHours` (jam 0–23, maks. 12; disimpan unik & terurut), `telegramBotToken`, `telegramChatId`, `whatsappWebhookUrl` (string kosong → null), `printerStations` (maks. 10; tiap station `{ id, name, type: "BROWSER"|"NETWORK_LAN"|"BLUETOOTH", host?, port?, brand?, isActive }`). Mengubah `qrisEnabled`/`serviceMode` meng-invalidate cache menu publik.
-- `POST /outlet/notifications/test` (tanpa body) → `{ telegram: { configured, sent, message }, whatsapp: { configured, sent, message } }`. Telegram memakai Bot API `sendMessage` (Markdown); WhatsApp = POST JSON ke URL webhook. Timeout 4 dtk per kanal.
-- `POST /outlet/printers/test` body `{ stationId }` → `PrintStationResult`. Station LAN dikirimi tiket tes ESC/POS; station browser/Bluetooth hanya dikonfirmasi. Station tidak dikenal → 404.
+Catatan implementasi (S3-11, S3-13, S3-14, S3-15, S3-23):
+- `GET /outlet/settings` → `OutletSettingsDto`: `{ id, slug, name, qrisEnabled, serviceMode, stockReminderHours, telegramBotTokenConfigured, telegramBotTokenMasked, telegramChatId, whatsappWebhookUrl, whatsappWebhookUrlConfigured, whatsappWebhookUrlMasked, printerStations }`. Bot token Telegram dan URL webhook WhatsApp **tidak pernah** dikirim utuh (selalu disamarkan). `printerStations` kosong di DB → daftar default (`cashier` BROWSER, `kitchen` NETWORK_LAN 192.168.1.200:9100, `bar` BLUETOOTH).
+- `PATCH /outlet/settings` body parsial (skema `outletSettingsUpdateSchema`, minimal satu field): `qrisEnabled`, `serviceMode`, `stockReminderHours` (jam 0–23, maks. 12; disimpan unik & terurut), `telegramBotToken`, `telegramChatId`, `whatsappWebhookUrl` (wajib HTTPS publik, anti-SSRF; string kosong → null), `printerStations` (maks. 10; untuk `NETWORK_LAN`, `host` wajib IP privat RFC1918 dan `port` = `9100`). Mengubah `qrisEnabled`/`serviceMode` meng-invalidate cache menu publik.
+- `POST /outlet/notifications/test` (tanpa body) → `{ telegram: { configured, sent, message }, whatsapp: { configured, sent, message } }`. Telegram memakai Bot API `sendMessage` (`parse_mode: "HTML"` dengan escape `& < >` agar karakter `_ * [ \`` aman); WhatsApp = POST JSON ke URL webhook HTTPS publik. Timeout 4 dtk per kanal.
+- `POST /outlet/printers/test` body `{ stationId }` → `PrintStationResult`. Station LAN (IP privat, port 9100) dikirimi tiket tes ESC/POS (langsung TCP atau lewat event `print.tickets` bila `PRINT_DISPATCH_MODE=agent`); station browser/Bluetooth hanya dikonfirmasi. Station tidak dikenal → 404.
 - `GET /outlet/cashier-info` → `{ qrisEnabled, serviceMode, stockReminderHours, printerStations, lowStockItems: [{ id, name, stock, isAvailable }] }`. `lowStockItems` = item non-arsip yang ditandai habis atau stoknya ≤ 5 (maks. 25). Dipakai dashboard kasir untuk banner pengingat stok.
-- `POST /outlet/stock-reminder/ping` (tanpa body) memancarkan `stock.reminder` ke room kasir dan mengembalikan payload yang sama. Belum ada penjadwal di server; banner terjadwal dihitung di browser kasir dari `stockReminderHours` (pengingat server menyusul di S3-23).
+- `POST /outlet/stock-reminder/ping` (tanpa body) memancarkan `stock.reminder` ke room kasir dan mengembalikan payload yang sama. Penjadwal server `StockReminderScheduler` (S3-23) juga mengecek setiap menit dan mengirim `stock.reminder` + notifikasi Telegram/WhatsApp sekali per jam terjadwal WIB (deduplikasi Redis `SET NX`).
 
 ## Absensi (FR-030)
 | Status | Method | Endpoint | Auth |
 |---|---|---|---|
-| 🟨 | GET | `/attendance/staff-options` | CASHIER, ADMIN |
+| ✅ | GET | `/attendance/staff-options` | CASHIER, ADMIN |
 | ✅ | POST | `/attendance/clock` | CASHIER, ADMIN |
-| 🟨 | GET | `/attendance` | ADMIN |
+| ✅ | GET | `/attendance` | ADMIN |
 
 Catatan implementasi (S3-16):
 - `GET /attendance/staff-options` → `StaffPinOptionDto[]`: `{ id, name, role, hasPin, clockedIn, lastClockInAt }` untuk staf aktif outlet.
 - `POST /attendance/clock` body `{ userId, pin (4–6 digit), action: "IN"|"OUT", note? (≤ 200) }` → `StaffAttendanceDto` `{ id, userId, userName, userRole, clockInAt, clockOutAt, note }`. Staf tidak aktif/outlet lain → 404; PIN belum diatur → 400 `VALIDATION_ERROR`; PIN salah → 401 `UNAUTHORIZED`; `IN` saat masih tercatat masuk atau `OUT` tanpa absen masuk → 400 `VALIDATION_ERROR`.
-- ⚠️ Belum ada batas percobaan PIN salah (S3-25).
+- Percobaan PIN salah dibatasi **5× per 10 menit per staf** (`429 RATE_LIMITED`, S3-25); reset otomatis setelah PIN benar. Shift terbuka ganda dicegah transaksi + partial unique index PostgreSQL (`WHERE clock_out_at IS NULL`).
 - `GET /attendance?from=YYYY-MM-DD&to=YYYY-MM-DD&userId=` → `StaffAttendanceDto[]` terbaru dulu, maks. 200. Tanggal WIB inklusif; default 7 hari terakhir.
 
 ## Analitik (FR-017…019)
-Semua menerima `from`, `to`, `source=all|digital|olsera`.
+Semua menerima `from`, `to` (YYYY-MM-DD WIB; default 30 hari terakhir inklusif), dan `source=all|digital|olsera`.
 | Status | Method | Endpoint | Auth |
 |---|---|---|---|
-| 🟨 | GET | `/analytics/summary` | ADMIN |
-| ⬜ | GET | `/analytics/sales-trend` | ADMIN |
-| ⬜ | GET | `/analytics/top-items` | ADMIN |
-| ⬜ | GET | `/analytics/peak-hours` | ADMIN |
-| ⬜ | GET | `/analytics/menu-engineering` | ADMIN |
-| ⬜ | GET | `/analytics/recommendation-performance` | ADMIN |
-| ⬜ | GET | `/analytics/export.csv` | ADMIN |
+| ✅ | GET | `/analytics/summary` | ADMIN |
+| ✅ | GET | `/analytics/sales-trend` | ADMIN |
+| ✅ | GET | `/analytics/top-items` | ADMIN |
+| ✅ | GET | `/analytics/peak-hours` | ADMIN |
+| ✅ | GET | `/analytics/menu-engineering` | ADMIN |
+| ✅ | GET | `/analytics/recommendation-performance` | ADMIN |
+| ✅ | GET | `/analytics/export.csv` | ADMIN |
 
-Catatan implementasi (S3-05, sebagian):
-- `GET /analytics/summary?from=&to=` (default 7 hari terakhir) → `{ from, to, totalRevenue, totalOrders, averageOrderValue, digitalSharePercent, salesTrend: [{ date, revenue, orders }], topItems: [{ id, name, quantity, revenue }], peakHours: [{ hour, orderCount, label }], paymentMethods: [{ method, count, total }] }`. Jam ramai dihitung dalam WIB. Tren, menu terlaris, dan jam ramai sementara digabung di endpoint ini. Filter `source` belum didukung, belum ada perbandingan dengan periode sebelumnya, dan belum ada test.
+Catatan implementasi (S3-05):
+- Semua angka omzet & item hanya menghitung pesanan `PAID` dan tidak `CANCELLED`, dengan batas tanggal dan jam **WIB**.
+- `GET /analytics/summary` mengembalikan KPI (`totalRevenue`, `totalOrders`, `paidOrders`, `averageOrderValue`, `digitalSharePercent`), `comparison` terhadap periode sebelumnya dengan durasi sama, serta cuplikan `salesTrend`, `topItems`, `peakHours`, `paymentMethods`.
+- `GET /analytics/sales-trend?granularity=day|week|month` mengelompokkan omzet & jumlah pesanan (minggu dimulai Senin WIB).
+- `GET /analytics/top-items?limit=1..50&sortBy=quantity|revenue` mengembalikan peringkat item beserta kategori & `sharePercent`.
+- `GET /analytics/peak-hours` mengembalikan distribusi per jam (`byHour`, 0–23 WIB) dan matriks `heatmap` hari (`1=Senin..7=Minggu`) × jam.
+- `GET /analytics/menu-engineering` mengklasifikasikan item ke kuadran `STAR`, `PLOWHORSE`, `PUZZLE`, `DOG` berdasarkan rata-rata qty & omzet periode terpilih.
+- `GET /analytics/recommendation-performance` menghitung `impressions`, `clicks`, `addToCarts`, `purchases`, `ctrPercent`, `addToCartRatePercent`, `attachRatePercent`, `aovWithRecommendation`, `aovWithoutRecommendation`, `aovLiftPercent`, dan `weeklyTrend`.
+- `GET /analytics/export.csv?report=summary|top-items|menu-engineering` mengembalikan file CSV UTF-8 (BOM) dengan `Content-Disposition: attachment` (diekspos lewat CORS).
 
-## Sinkronisasi Olsera (FR-013, FR-014, FR-023)
+## Sinkronisasi Upload Data POS & Konsol Uji Olsera (FR-013, FR-014, FR-023, S3-26)
 | Status | Method | Endpoint | Auth |
 |---|---|---|---|
+| ✅ | GET | `/pos-sync/template` | ADMIN |
 | ✅ | POST | `/pos-sync/preview` | ADMIN |
 | ✅ | POST | `/pos-sync/apply` | ADMIN |
+| ✅ | POST | `/pos-sync/transactions/preview` | ADMIN |
 | ✅ | POST | `/pos-sync/transactions/import` | ADMIN |
 | ✅ | GET | `/pos-sync/export-transactions` | ADMIN |
 | ✅ | GET | `/pos-sync/mapping` | ADMIN |
@@ -229,19 +244,23 @@ Catatan implementasi (S3-05, sebagian):
 | ✅ | POST | `/pos-sync/olsera-test/token` | ADMIN |
 | ✅ | POST | `/pos-sync/olsera-test/probe` | ADMIN |
 
-Catatan implementasi (konsol uji Olsera, `fc6dbba`):
-- **Status Olsera Open API per 28 Nov 2026:** key sudah didapat dan sudah dicoba, tetapi pemanggilan belum berhasil karena akses masih menunggu approval Olsera. `POS_SYNC_ADAPTER` tetap `olsera-csv`; belum ada `OlseraApiAdapter` (FR-023).
-- Konsol uji bersifat **read-only dan stateless**: kredensial dan token tidak disimpan ke DB. `GET .../endpoints` → daftar base URL (production/sandbox) dan endpoint GET yang diizinkan (`global/store`, `collection`, `product`, `productvariantonlysearch`, `order/openorder`, `order/closeorder`, dst.).
-- `POST .../token` body `{ environment?, lang?, grantType: "secret_key"|"refresh_token", appId?, secretKey?, refreshToken?, bodyFormat?: "json"|"form" }` → meneruskan ke `POST <base>/api/open-api/v1/<lang>/token` dan mengembalikan `{ ok, statusCode, durationMs, endpoint, tokenType?, expiresIn?, accessToken?, refreshToken?, rawBody }`. Token dikembalikan ke browser admin untuk dipakai di `probe`, tetapi tidak disimpan server.
-- `POST .../probe` body `{ environment?, lang?, accessToken, path, query? }`; `path` di luar daftar aman (mis. endpoint mutasi atau pembuatan order) → 400 `VALIDATION_ERROR`. Selalu memakai GET dengan header Bearer, timeout 15 dtk, `per_page` maks. 50.
-- ⚠️ Pemanggilan Olsera di sini berada di luar folder `adapters/` (aturan 7 CLAUDE.md); dirapikan di S3-24.
+Catatan implementasi (upload data CSV sebagai jalur utama + konsol uji Olsera opsional):
+- **Keputusan arsitektur (9 Des 2026):** sinkronisasi POS menggunakan **upload/unduh data CSV** (`POS_SYNC_ADAPTER=olsera-csv`) sebagai jalur utama (tidak bergantung pada Olsera API key). Konsol uji read-only `olsera-test/*` tetap dipertahankan sebagai utilitas opsional.
+- Mendukung auto-deteksi delimiter `,`, `;` (Excel Indonesia), dan `\t`, serta file hingga 10 MB.
+- `GET /pos-sync/template?entity=product|transaction` mengunduh template CSV UTF-8 (BOM) siap isi, termasuk kolom varian (`variant_group`, `variant_label`, `spice_level`, S3-26).
+- `POST /pos-sync/preview` mendeteksi laporan penjualan Olsera per SKU (harga = `subtotal / sold qty`, stok/status tidak diubah + `warnings`), mempertahankan stok lama saat sel kosong (tulis `unlimited`/`-` untuk stok tak terbatas), mempertahankan kategori item lama, dan melaporkan `missingItems` (item aktif di DB yang tidak ada di file, tidak dihapus) untuk ditinjau admin.
+- `POST /pos-sync/apply` (body `{ logId }` UUID) mem-preload menu & kategori sekali dalam transaksi (cepat untuk ≥ 500 baris) dan menyimpan `variantGroup`, `variantLabel`, `spiceLevel`.
+- `POST /pos-sync/transactions/preview` & `POST /pos-sync/transactions/import` mendukung pemetaan kolom `HISTORY_IMPORT`, parse timestamp lokal WIB (`YYYY-MM-DD HH:mm:ss` / `DD/MM/YYYY`), dan deduplikasi `externalRef` idempoten.
+- `GET /pos-sync/export-transactions?from=&to=` (rentang tanggal WIB) mengekspor pesanan digital `PAID` lengkap dengan kolom `kode_pesanan,tanggal,meja,item,sku,qty,harga,diskon,total,metode_bayar,status_bayar` (waktu WIB) dan mencatat `exportedToPosAt`.
+- Konsol uji `olsera-test/*` tetap **read-only & stateless** melalui `pos-sync/adapters/olsera-openapi-probe.adapter.ts` (S3-24).
 
-## Rekomendasi admin (FR-019, FR-022)
+## Rekomendasi admin & publik (FR-015, FR-019, FR-022)
 | Status | Method | Endpoint | Auth |
 |---|---|---|---|
 | ✅ | GET | `/recommendations/rules` | ADMIN |
 | ✅ | GET | `/recommendations/model-status` | ADMIN |
-| ✅ | GET | `/recommendations/suggest` | publik |
+| ✅ | GET | `/public/recommendations` | publik (kanonis; alias `/recommendations/public` & `/recommendations/suggest`) |
+| ✅ | POST | `/public/recommendation-events` | publik (divalidasi `recommendationEventBatchSchema`; alias `/recommendations/events`) |
 
 ## AI service internal (`apps/reco`, port 8000)
 | Status | Method | Endpoint | Auth |
@@ -258,7 +277,8 @@ Catatan implementasi (konsol uji Olsera, `fc6dbba`):
 | ✅ | `order.updated` | `order:<code>` | `{ orderCode, status }` |
 | ✅ | `payment.updated` | `outlet:<id>:cashier` | `{ orderCode, paymentStatus, order: StaffOrderDto }` |
 | ✅ | `payment.updated` | `order:<code>` | `{ orderCode, paymentStatus }` |
-| 🟨 | `stock.reminder` | `outlet:<id>:cashier` | `{ message, lowStockItems: [{ id, name, stock }], triggeredAt }` (FR-028; dipancarkan oleh `POST /outlet/stock-reminder/ping`) |
+| ✅ | `stock.reminder` | `outlet:<id>:cashier` | `{ message, lowStockItems: [{ id, name, stock }], triggeredAt }` (FR-028; dipancarkan oleh `POST /outlet/stock-reminder/ping` dan `StockReminderScheduler`) |
+| ✅ | `print.tickets` | `outlet:<id>:cashier` | `{ orderId, orderCode, trigger: "AUTO_PAID"\|"AUTO_CONFIRMED"\|"MANUAL"\|"TEST", tickets: [{ ...SplitPrintTicket, escPosBase64 }], triggeredAt }` (FR-024, S3-20/S3-21) |
 | ⬜ | `menu.updated` | `outlet:<id>:menu` | `{ menuItemId, isAvailable }` (belum dijadwalkan) |
 
 Catatan implementasi (S1-08):

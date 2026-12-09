@@ -49,6 +49,7 @@ export const SocketEvent = {
   PAYMENT_UPDATED: 'payment.updated',
   MENU_UPDATED: 'menu.updated',
   STOCK_REMINDER: 'stock.reminder',
+  PRINT_TICKETS: 'print.tickets',
 } as const;
 export type SocketEvent = (typeof SocketEvent)[keyof typeof SocketEvent];
 

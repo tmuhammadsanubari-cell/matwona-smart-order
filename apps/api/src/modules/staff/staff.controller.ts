@@ -1,9 +1,9 @@
 import { Body, Controller, Delete, Get, Inject, Param, Patch, Post } from '@nestjs/common';
-import { resetStaffPasswordSchema, setStaffPinSchema } from 'shared';
-import type { ApiSuccess, AuthUser, ResetStaffPasswordInput, SetStaffPinInput } from 'shared';
+import { createStaffSchema, resetStaffPasswordSchema, setStaffPinSchema } from 'shared';
+import type { ApiSuccess, AuthUser, CreateStaffInput, ResetStaffPasswordInput, SetStaffPinInput } from 'shared';
 import { Roles } from '../../common/decorators/auth.decorators.js';
 import { CurrentUser } from '../../common/decorators/current-user.decorator.js';
-import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe.js';
+import { uuidParam, ZodValidationPipe } from '../../common/pipes/zod-validation.pipe.js';
 import { StaffService, type StaffDto } from './staff.service.js';
 
 @Roles('ADMIN')
@@ -20,7 +20,7 @@ export class StaffController {
   @Post()
   async create(
     @CurrentUser() user: AuthUser,
-    @Body() body: { name: string; email: string; password?: string; role: 'ADMIN' | 'CASHIER'; pin?: string },
+    @Body(new ZodValidationPipe(createStaffSchema)) body: CreateStaffInput,
   ): Promise<ApiSuccess<StaffDto>> {
     const created = await this.staffService.create(user.outletId, body);
     return { success: true, data: created };
@@ -29,7 +29,7 @@ export class StaffController {
   @Patch(':id/toggle')
   async toggle(
     @CurrentUser() user: AuthUser,
-    @Param('id') id: string,
+    @Param('id', uuidParam()) id: string,
   ): Promise<ApiSuccess<StaffDto>> {
     const updated = await this.staffService.toggleActive(user.outletId, id, user.id);
     return { success: true, data: updated };
@@ -38,7 +38,7 @@ export class StaffController {
   @Patch(':id/password')
   async resetPassword(
     @CurrentUser() user: AuthUser,
-    @Param('id') id: string,
+    @Param('id', uuidParam()) id: string,
     @Body(new ZodValidationPipe(resetStaffPasswordSchema)) body: ResetStaffPasswordInput,
   ): Promise<ApiSuccess<{ message: string }>> {
     const result = await this.staffService.resetPassword(user.outletId, id, body.password);
@@ -48,7 +48,7 @@ export class StaffController {
   @Patch(':id/pin')
   async setPin(
     @CurrentUser() user: AuthUser,
-    @Param('id') id: string,
+    @Param('id', uuidParam()) id: string,
     @Body(new ZodValidationPipe(setStaffPinSchema)) body: SetStaffPinInput,
   ): Promise<ApiSuccess<StaffDto>> {
     const updated = await this.staffService.setPin(user.outletId, id, body.pin);
@@ -58,7 +58,7 @@ export class StaffController {
   @Delete(':id')
   async remove(
     @CurrentUser() user: AuthUser,
-    @Param('id') id: string,
+    @Param('id', uuidParam()) id: string,
   ): Promise<ApiSuccess<{ message: string }>> {
     await this.staffService.deleteStaff(user.outletId, id, user.id);
     return { success: true, data: { message: 'Staf berhasil dihapus.' } };

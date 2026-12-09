@@ -1,8 +1,29 @@
 import { Body, Controller, Get, Inject, Post, Query } from '@nestjs/common';
-import type { ApiSuccess, AuthUser, RecommendationEventBatchInput } from 'shared';
+import {
+  recommendationEventBatchSchema,
+  type ApiSuccess,
+  type AuthUser,
+  type RecommendationEventBatchInput,
+} from 'shared';
+import { z } from 'zod';
 import { Public, Roles } from '../../common/decorators/auth.decorators.js';
 import { CurrentUser } from '../../common/decorators/current-user.decorator.js';
+import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe.js';
 import { RecommendationsService } from './recommendations.service.js';
+
+const publicRecoQuerySchema = z.object({
+  outletId: z.string().trim().min(1, 'outletId wajib diisi').max(64),
+  itemIds: z.string().max(2000).optional(),
+});
+
+const parseItemIds = (raw?: string) =>
+  raw
+    ? raw
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .slice(0, 50)
+    : [];
 
 @Controller('recommendations')
 export class RecommendationsController {
@@ -25,32 +46,43 @@ export class RecommendationsController {
   @Public()
   @Get('suggest')
   async suggest(
-    @Query('outletId') outletId: string,
-    @Query('itemIds') itemIds?: string,
+    @Query(new ZodValidationPipe(publicRecoQuerySchema)) query: { outletId: string; itemIds?: string },
   ): Promise<ApiSuccess<unknown>> {
-    const ids = itemIds ? itemIds.split(',').filter(Boolean) : [];
-    const recs = await this.recoService.getRecommendations(outletId, ids);
+    const recs = await this.recoService.getRecommendations(query.outletId, parseItemIds(query.itemIds));
     return { success: true, data: recs };
   }
 
   @Public()
   @Get('public')
   async publicRecommendations(
-    @Query('outletId') outletId: string,
-    @Query('itemIds') itemIds?: string,
+    @Query(new ZodValidationPipe(publicRecoQuerySchema)) query: { outletId: string; itemIds?: string },
   ): Promise<ApiSuccess<unknown>> {
-    const ids = itemIds ? itemIds.split(',').filter(Boolean) : [];
-    const recs = await this.recoService.getRecommendations(outletId, ids);
+    const recs = await this.recoService.getRecommendations(query.outletId, parseItemIds(query.itemIds));
     return { success: true, data: recs };
   }
 
   @Public()
   @Post('events')
   async recordEvents(
-    @Body() body: RecommendationEventBatchInput,
+    @Body(new ZodValidationPipe(recommendationEventBatchSchema)) body: RecommendationEventBatchInput,
   ): Promise<ApiSuccess<{ recorded: number }>> {
     const result = await this.recoService.recordEvents(body.outletId, body.sessionId, body.events);
     return { success: true, data: result };
+  }
+}
+
+/** Rute kanonis publik sesuai docs/API.md (`GET /public/recommendations`, fix QA #92). */
+@Public()
+@Controller('public/recommendations')
+export class PublicRecommendationsController {
+  constructor(@Inject(RecommendationsService) private readonly recoService: RecommendationsService) {}
+
+  @Get()
+  async list(
+    @Query(new ZodValidationPipe(publicRecoQuerySchema)) query: { outletId: string; itemIds?: string },
+  ): Promise<ApiSuccess<unknown>> {
+    const recs = await this.recoService.getRecommendations(query.outletId, parseItemIds(query.itemIds));
+    return { success: true, data: recs };
   }
 }
 
@@ -61,7 +93,7 @@ export class PublicRecommendationEventsController {
   @Public()
   @Post()
   async recordEvents(
-    @Body() body: RecommendationEventBatchInput,
+    @Body(new ZodValidationPipe(recommendationEventBatchSchema)) body: RecommendationEventBatchInput,
   ): Promise<ApiSuccess<{ recorded: number }>> {
     const result = await this.recoService.recordEvents(body.outletId, body.sessionId, body.events);
     return { success: true, data: result };

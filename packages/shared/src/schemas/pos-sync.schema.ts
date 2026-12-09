@@ -261,3 +261,148 @@ export interface OlseraTestProbeResult {
   itemCount?: number | null;
   rawBody: unknown;
 }
+
+// ---------- Sinkronisasi Upload Data CSV (FR-013, FR-014, S3-26) ----------
+
+export const POS_EXPORT_COLUMNS = [
+  'kode_pesanan',
+  'tanggal',
+  'meja',
+  'item',
+  'sku',
+  'qty',
+  'harga',
+  'diskon',
+  'total',
+  'metode_bayar',
+  'status_bayar',
+] as const;
+
+export const POS_PRODUCT_TARGET_FIELDS = [
+  'externalId',
+  'sku',
+  'name',
+  'categoryName',
+  'price',
+  'stock',
+  'isActive',
+  'variantGroup',
+  'variantLabel',
+  'spiceLevel',
+] as const;
+export type PosProductTargetField = (typeof POS_PRODUCT_TARGET_FIELDS)[number];
+
+export const POS_TRANSACTION_TARGET_FIELDS = [
+  'externalRef',
+  'occurredAt',
+  'name',
+  'sku',
+  'externalProductId',
+  'quantity',
+  'unitPrice',
+  'discountAmount',
+  'total',
+  'paymentMethod',
+] as const;
+export type PosTransactionTargetField = (typeof POS_TRANSACTION_TARGET_FIELDS)[number];
+
+const allPosTargetFields = new Set<string>([...POS_PRODUCT_TARGET_FIELDS, ...POS_TRANSACTION_TARGET_FIELDS]);
+
+export const savePosMappingSchema = z.object({
+  entity: z.enum(['PRODUCT', 'HISTORY_IMPORT']).default('PRODUCT'),
+  mapping: z
+    .record(
+      z.string().trim().min(1).max(100),
+      z
+        .string()
+        .trim()
+        .refine((v) => allPosTargetFields.has(v), 'Target kolom sinkronisasi tidak dikenali'),
+    )
+    .refine((obj) => Object.keys(obj).length > 0, 'Minimal satu pemetaan kolom wajib diisi'),
+});
+export type SavePosMappingInput = z.infer<typeof savePosMappingSchema>;
+
+export const applyPosSyncSchema = z.object({
+  logId: z.uuid('logId harus berupa UUID yang valid'),
+});
+export type ApplyPosSyncInput = z.infer<typeof applyPosSyncSchema>;
+
+export const exportTransactionsQuerySchema = z
+  .object({
+    from: z.iso.date('Format tanggal awal harus YYYY-MM-DD').optional(),
+    to: z.iso.date('Format tanggal akhir harus YYYY-MM-DD').optional(),
+  })
+  .refine((v) => !v.from || !v.to || v.from <= v.to, {
+    message: 'Tanggal awal harus sebelum atau sama dengan tanggal akhir',
+    path: ['to'],
+  });
+export type ExportTransactionsQuery = z.infer<typeof exportTransactionsQuerySchema>;
+
+export const posTemplateQuerySchema = z.object({
+  entity: z.enum(['product', 'transaction']).default('product'),
+});
+export type PosTemplateQuery = z.infer<typeof posTemplateQuerySchema>;
+
+export interface PosSyncChange {
+  field: 'name' | 'price' | 'stock' | 'availability' | 'variantGroup' | 'variantLabel' | 'spiceLevel';
+  from: string | number | boolean | null;
+  to: string | number | boolean | null;
+}
+
+export interface PosSyncDiffRow {
+  name: string;
+  categoryName?: string;
+  sku?: string;
+  variantGroup?: string | null;
+  variantLabel?: string | null;
+  spiceLevel?: string | null;
+  status: 'new' | 'changed' | 'unchanged';
+  oldPrice?: number;
+  newPrice: number;
+  changes?: PosSyncChange[];
+}
+
+export interface PosSyncMissingItem {
+  id: string;
+  name: string;
+  sku: string | null;
+  categoryName: string;
+}
+
+export interface PosSyncPreviewDto {
+  logId: string;
+  fileName?: string;
+  summary: {
+    newCount: number;
+    changedCount: number;
+    unchangedCount: number;
+    missingCount: number;
+    errorCount: number;
+  };
+  diff: PosSyncDiffRow[];
+  /** Item aktif di Smart Order yang tidak ada di file unggahan (tidak dihapus, untuk ditinjau admin). */
+  missingItems: PosSyncMissingItem[];
+  errors: Array<{ row: number; reason: string }>;
+  warnings: string[];
+}
+
+export interface TransactionPreviewDto {
+  fileName: string;
+  summary: {
+    totalOrders: number;
+    newOrders: number;
+    duplicateOrders: number;
+    totalLines: number;
+    totalAmount: number;
+    errorCount: number;
+  };
+  sampleOrders: Array<{
+    externalRef: string;
+    occurredAt: string;
+    paymentMethod: string;
+    itemCount: number;
+    total: number;
+    isDuplicate: boolean;
+  }>;
+  errors: Array<{ row: number; reason: string }>;
+}

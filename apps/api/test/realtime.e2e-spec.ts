@@ -137,7 +137,13 @@ beforeAll(async () => {
   const passwordHash = await bcrypt.hash(PASSWORD, 4);
   for (const key of ['a', 'b']) {
     const outlet = await prisma.outlet.create({
-      data: { slug: `e2e-${run}-rt-${key}`, name: `Outlet ${key}`, address: '-', openingHours: {} },
+      data: {
+        slug: `e2e-${run}-rt-${key}`,
+        name: `Outlet ${key}`,
+        address: '-',
+        openingHours: {},
+        serviceMode: 'TABLE_SERVICE',
+      },
     });
     outletIds.push(outlet.id);
     await prisma.user.create({

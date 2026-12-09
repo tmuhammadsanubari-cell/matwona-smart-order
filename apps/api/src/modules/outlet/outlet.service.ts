@@ -1,12 +1,14 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { DEFAULT_PRINTER_STATIONS } from 'shared';
+import { DEFAULT_PRINTER_STATIONS, ErrorCode } from 'shared';
 import type {
   OutletSettingsDto,
   OutletSettingsUpdateInput,
   PrinterStationConfig,
   PrintStationResult,
+  PublicOutletInfoDto,
   ServiceMode,
 } from 'shared';
+import { AppException } from '../../common/app.exception.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { PublicMenuService } from '../menu/public-menu.service.js';
 import { NotificationsService, type NotificationTestResult } from '../notifications/notifications.service.js';
@@ -27,6 +29,18 @@ const maskSecret = (val: string | null) => {
   return `${val.slice(0, 4)}••••${val.slice(-4)}`;
 };
 
+/** Samarkan path/query token di URL webhook sambil mempertahankan origin host (fix QA #106). */
+export const maskWebhookUrl = (val: string | null): string | null => {
+  if (!val) return null;
+  try {
+    const u = new URL(val);
+    const tail = val.length > u.origin.length + 6 ? val.slice(-4) : '';
+    return `${u.origin}/••••${tail}`;
+  } catch {
+    return maskSecret(val);
+  }
+};
+
 @Injectable()
 export class OutletService {
   constructor(
@@ -36,6 +50,45 @@ export class OutletService {
     @Inject(PrintService) private readonly printService: PrintService,
     @Inject(RealtimeService) private readonly realtime: RealtimeService,
   ) {}
+
+  async getPublicBySlug(slug: string): Promise<PublicOutletInfoDto> {
+    const outlet = await this.prisma.outlet.findUnique({
+      where: { slug },
+      select: {
+        id: true,
+        slug: true,
+        name: true,
+        tagline: true,
+        description: true,
+        address: true,
+        phoneWhatsapp: true,
+        latitude: true,
+        longitude: true,
+        openingHours: true,
+        socialLinks: true,
+        qrisEnabled: true,
+        serviceMode: true,
+      },
+    });
+    if (!outlet) {
+      throw new AppException(ErrorCode.NOT_FOUND, 'Outlet tidak ditemukan.');
+    }
+    return {
+      id: outlet.id,
+      slug: outlet.slug,
+      name: outlet.name,
+      tagline: outlet.tagline ?? null,
+      description: outlet.description ?? null,
+      address: outlet.address,
+      phoneWhatsapp: outlet.phoneWhatsapp ?? null,
+      latitude: outlet.latitude != null ? Number(outlet.latitude) : null,
+      longitude: outlet.longitude != null ? Number(outlet.longitude) : null,
+      openingHours: (outlet.openingHours as Record<string, unknown>) ?? {},
+      socialLinks: (outlet.socialLinks as Record<string, unknown> | null) ?? null,
+      qrisEnabled: outlet.qrisEnabled,
+      serviceMode: (outlet.serviceMode as ServiceMode) || 'SELF_PICKUP_PAGER',
+    };
+  }
 
   async getSettings(outletId: string): Promise<OutletSettingsDto> {
     const outlet = await this.prisma.outlet.findUniqueOrThrow({ where: { id: outletId } });
@@ -131,6 +184,7 @@ export class OutletService {
       ? (outlet.printerStations as PrinterStationConfig[])
       : DEFAULT_PRINTER_STATIONS;
 
+    const maskedWebhook = maskWebhookUrl(outlet.whatsappWebhookUrl);
     return {
       id: outlet.id,
       slug: outlet.slug,
@@ -141,7 +195,9 @@ export class OutletService {
       telegramBotTokenConfigured: Boolean(outlet.telegramBotToken),
       telegramBotTokenMasked: maskSecret(outlet.telegramBotToken),
       telegramChatId: outlet.telegramChatId,
-      whatsappWebhookUrl: outlet.whatsappWebhookUrl,
+      whatsappWebhookUrl: maskedWebhook,
+      whatsappWebhookUrlConfigured: Boolean(outlet.whatsappWebhookUrl),
+      whatsappWebhookUrlMasked: maskedWebhook,
       printerStations: stations,
     };
   }

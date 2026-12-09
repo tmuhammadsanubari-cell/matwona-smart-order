@@ -2,7 +2,7 @@ import { ErrorCode } from 'shared';
 import type { CreateOrderInput } from 'shared';
 import { AppException } from '../../common/app.exception.js';
 import { nextOrderCode, orderCodePrefix } from './order-code.js';
-import { priceOrder } from './order-pricing.js';
+import { priceOrder, restorePromoQuota } from './order-pricing.js';
 
 const TUNA = '00000000-0000-4000-8000-000000000001';
 const ESTEH = '00000000-0000-4000-8000-000000000002';
@@ -45,6 +45,7 @@ describe('priceOrder (FR-004, NFR-007)', () => {
         menuItemId: TUNA,
         itemNameSnapshot: 'Tuna Sambal Matah',
         quantity: 2,
+        discountedQuantity: 0,
         unitPrice: 45000,
         discountAmount: 0,
         lineTotal: 90000,
@@ -56,6 +57,7 @@ describe('priceOrder (FR-004, NFR-007)', () => {
         menuItemId: ESTEH,
         itemNameSnapshot: 'Es Teh Serai',
         quantity: 1,
+        discountedQuantity: 0,
         unitPrice: 8000,
         discountAmount: 0,
         lineTotal: 8000,
@@ -178,6 +180,12 @@ describe('priceOrder (FR-004, NFR-007)', () => {
     expect(priced.discountAmount).toBe(0);
     expect(priced.totalAmount).toBe(45000);
     expect(priced.lines[0]?.promoId).toBeNull();
+
+    // 2026-11-19T17:30:00Z = Jumat 2026-11-20 00:30 WIB (day 5 WIB, meski masih Kamis di UTC) (QA #102)
+    const jumatDiniHariWib = new Date('2026-11-19T17:30:00Z');
+    const pricedWib = priceOrder([line(TUNA, 1)], menu, promos, jumatDiniHariWib);
+    expect(pricedWib.discountAmount).toBe(9000);
+    expect(pricedWib.lines[0]?.promoId).toBe('promo-jumat');
   });
 
   it('mematuhi kuota promo maxQuantity dan menghitung sisa kuota dengan benar', () => {
@@ -205,6 +213,47 @@ describe('priceOrder (FR-004, NFR-007)', () => {
     const exhausted = priceOrder([line(TUNA, 1)], menu, [{ ...promos[0]!, usedQuantity: 1000 }]);
     expect(exhausted.discountAmount).toBe(0);
     expect(exhausted.lines[0]?.promoId).toBeNull();
+    expect(exhausted.lines[0]?.discountedQuantity).toBe(0);
+  });
+
+  it('mencatat discountedQuantity aktual dan restorePromoQuota hanya mengembalikan porsi terdiskon (QA #109, S3-17)', async () => {
+    const promos = [
+      {
+        id: 'promo-quota',
+        title: 'Promo 1000 Porsi Pertama',
+        discountType: 'NOMINAL' as const,
+        discountValue: 5000,
+        minPurchase: 0,
+        maxQuantity: 1000,
+        usedQuantity: 998,
+        activeDays: [],
+        applicableMenuItemIds: [TUNA],
+      },
+    ];
+
+    // Pesan 5 porsi Tuna (stok menu 5), sisa kuota 2 → hanya 2 porsi yang didiskon
+    const priced = priceOrder([line(TUNA, 5)], menu, promos);
+    expect(priced.lines[0]?.quantity).toBe(5);
+    expect(priced.lines[0]?.discountedQuantity).toBe(2);
+    expect(priced.promoUsageIncrements?.get('promo-quota')).toBe(2);
+
+    const updateMany = vi.fn().mockResolvedValue({ count: 1 });
+    await restorePromoQuota({ promo: { updateMany } }, priced.lines);
+    expect(updateMany).toHaveBeenCalledTimes(1);
+    expect(updateMany).toHaveBeenCalledWith({
+      where: { id: 'promo-quota', usedQuantity: { gte: 2 } },
+      data: { usedQuantity: { decrement: 2 } },
+    });
+
+    // Jika usedQuantity di DB lebih kecil dari qty pengembalian → clamp ke 0
+    const clampUpdate = vi.fn().mockResolvedValueOnce({ count: 0 }).mockResolvedValueOnce({ count: 1 });
+    await restorePromoQuota({ promo: { updateMany: clampUpdate } }, [
+      { promoId: 'promo-quota', quantity: 5, discountedQuantity: 2, discountAmount: 10000 },
+    ]);
+    expect(clampUpdate).toHaveBeenNthCalledWith(2, {
+      where: { id: 'promo-quota', usedQuantity: { gt: 0 } },
+      data: { usedQuantity: 0 },
+    });
   });
 });
 

@@ -56,6 +56,30 @@ export class CacheService implements OnModuleDestroy {
     }
   }
 
+  /** Baca nilai counter fixed-window (0 jika belum ada, null jika Redis tidak tersedia). */
+  async getCounter(key: string): Promise<number | null> {
+    try {
+      const raw = await this.redis.get(key);
+      if (raw === null) return 0;
+      const n = Number(raw);
+      return Number.isFinite(n) ? n : 0;
+    } catch (error) {
+      this.warn(error);
+      return null;
+    }
+  }
+
+  /** Set key hanya bila belum ada (NX) untuk deduplikasi lintas instance; null jika Redis tidak tersedia. */
+  async setIfAbsent(key: string, value: string, ttlSeconds: number): Promise<boolean | null> {
+    try {
+      const res = await this.redis.set(key, value, 'EX', ttlSeconds, 'NX');
+      return res === 'OK';
+    } catch (error) {
+      this.warn(error);
+      return null;
+    }
+  }
+
   async del(key: string): Promise<void> {
     try {
       await this.redis.del(key);

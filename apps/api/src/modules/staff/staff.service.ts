@@ -1,8 +1,14 @@
 import { Inject, Injectable } from '@nestjs/common';
 import bcrypt from 'bcrypt';
-import { ErrorCode } from 'shared';
+import { attendancePinSchema, ErrorCode } from 'shared';
 import { AppException } from '../../common/app.exception.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
+
+function resolveBcryptCost(): number {
+  const raw = Number(process.env.BCRYPT_COST ?? 12);
+  if (!Number.isInteger(raw) || raw < 4 || raw > 15) return 12;
+  return raw;
+}
 
 export interface StaffDto {
   id: string;
@@ -70,9 +76,17 @@ export class StaffService {
       throw new AppException(ErrorCode.VALIDATION_ERROR, 'Email sudah digunakan oleh staf lain.');
     }
 
+    if (data.pin !== undefined) {
+      const check = attendancePinSchema.safeParse(data.pin);
+      if (!check.success) {
+        throw new AppException(ErrorCode.VALIDATION_ERROR, check.error.issues[0]?.message ?? 'PIN absensi harus 4–6 digit angka.');
+      }
+    }
+
+    const cost = resolveBcryptCost();
     const defaultPassword = data.password ?? (data.role === 'ADMIN' ? 'Admin123!' : 'Kasir123!');
-    const passwordHash = await bcrypt.hash(defaultPassword, 10);
-    const pinHash = data.pin ? await bcrypt.hash(data.pin.trim(), 8) : null;
+    const passwordHash = await bcrypt.hash(defaultPassword, cost);
+    const pinHash = data.pin ? await bcrypt.hash(data.pin.trim(), cost) : null;
 
     const user = await this.prisma.user.create({
       data: {
@@ -131,7 +145,7 @@ export class StaffService {
       throw new AppException(ErrorCode.NOT_FOUND, 'Staf tidak ditemukan.');
     }
 
-    const passwordHash = await bcrypt.hash(newPassword, 10);
+    const passwordHash = await bcrypt.hash(newPassword, resolveBcryptCost());
     await this.prisma.user.update({
       where: { id: userId },
       data: { passwordHash },
@@ -157,7 +171,7 @@ export class StaffService {
       throw new AppException(ErrorCode.NOT_FOUND, 'Staf tidak ditemukan.');
     }
 
-    const pinHash = await bcrypt.hash(pin.trim(), 8);
+    const pinHash = await bcrypt.hash(pin.trim(), resolveBcryptCost());
     const updated = await this.prisma.user.update({
       where: { id: userId },
       data: { pinHash },

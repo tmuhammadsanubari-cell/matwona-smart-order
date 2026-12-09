@@ -4,8 +4,10 @@ import {
   createOrderSchema,
   ErrorCode,
   idempotencyKeySchema,
+  markPaidSchema,
   ORDER_HEADER,
   orderListQuerySchema,
+  orderPreviewSchema,
   updateOrderStatusSchema,
 } from 'shared';
 import type {
@@ -13,13 +15,17 @@ import type {
   AuthUser,
   CancelOrderInput,
   CreateOrderInput,
+  MarkPaidInput,
   OrderListQuery,
+  OrderPricePreviewDto,
+  OrderPreviewInput,
   PrintStationResult,
   PublicOrderDto,
   SplitPrintTicket,
   StaffOrderDto,
   UpdateOrderStatusInput,
 } from 'shared';
+import { z } from 'zod';
 import { AppException } from '../../common/app.exception.js';
 import { Public, Roles } from '../../common/decorators/auth.decorators.js';
 import { CurrentUser } from '../../common/decorators/current-user.decorator.js';
@@ -53,6 +59,14 @@ export class PublicOrdersController {
       ip,
     });
     return { success: true, data: order };
+  }
+
+  @Post('preview')
+  async preview(
+    @Headers(ORDER_HEADER.TABLE_TOKEN) tableToken: string | undefined,
+    @Body(new ZodValidationPipe(orderPreviewSchema)) body: OrderPreviewInput,
+  ): Promise<ApiSuccess<OrderPricePreviewDto>> {
+    return { success: true, data: await this.orders.preview(body, tableToken ?? '') };
   }
 
   @Get(':code')
@@ -96,8 +110,12 @@ export class OrdersController {
   }
 
   @Post(':id/mark-paid')
-  async markPaid(@CurrentUser() user: AuthUser, @Param('id', uuidParam()) id: string): Promise<ApiSuccess<StaffOrderDto>> {
-    return { success: true, data: await this.orders.markPaid(user, id) };
+  async markPaid(
+    @CurrentUser() user: AuthUser,
+    @Param('id', uuidParam()) id: string,
+    @Body(new ZodValidationPipe(markPaidSchema)) body: MarkPaidInput,
+  ): Promise<ApiSuccess<StaffOrderDto>> {
+    return { success: true, data: await this.orders.markPaid(user, id, body) };
   }
 
   @Post(':id/cancel')
@@ -121,8 +139,19 @@ export class OrdersController {
   async print(
     @CurrentUser() user: AuthUser,
     @Param('id', uuidParam()) id: string,
-    @Body() body?: { stationId?: string },
+    @Body(
+      new ZodValidationPipe(
+        z
+          .object({
+            stationId: z.string().trim().min(1).max(40).optional(),
+            mode: z.enum(['auto', 'direct', 'agent']).optional(),
+          })
+          .optional()
+          .default({}),
+      ),
+    )
+    body: { stationId?: string; mode?: 'auto' | 'direct' | 'agent' },
   ): Promise<ApiSuccess<PrintStationResult[]>> {
-    return { success: true, data: await this.printService.printOrder(user.outletId, id, body?.stationId) };
+    return { success: true, data: await this.printService.printOrder(user.outletId, id, body.stationId, body.mode) };
   }
 }

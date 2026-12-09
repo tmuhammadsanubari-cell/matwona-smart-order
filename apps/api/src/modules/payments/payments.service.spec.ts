@@ -52,6 +52,9 @@ function setup(serverKey = 'SB-Mid-server-mock') {
   const orderData = mockOrder();
 
   const prisma = {
+    outlet: {
+      findUnique: vi.fn().mockResolvedValue({ qrisEnabled: true }),
+    },
     order: {
       findFirst: vi.fn().mockResolvedValue(orderData),
       update: vi.fn(async ({ data }) => ({ ...orderData, ...data })),
@@ -62,6 +65,9 @@ function setup(serverKey = 'SB-Mid-server-mock') {
       updateMany: vi.fn().mockResolvedValue({ count: 1 }),
     },
     menuItem: {
+      updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+    },
+    promo: {
       updateMany: vi.fn().mockResolvedValue({ count: 1 }),
     },
     $transaction: vi.fn(async (fn: (tx: unknown) => unknown) => fn(prisma)),
@@ -152,6 +158,16 @@ describe('PaymentsService (FR-005, NFR-008)', () => {
       await expect(service.createQrisCharge('MTW-261119-0001', 'token')).rejects.toMatchObject({
         code: ErrorCode.INVALID_STATUS_TRANSITION,
       });
+    });
+
+    it('menolak pembuatan charge QRIS jika qrisEnabled outlet adalah false (QA #103, S3-11)', async () => {
+      const { service, prisma } = setup();
+      prisma.outlet.findUnique.mockResolvedValue({ qrisEnabled: false });
+
+      await expect(service.createQrisCharge('MTW-261119-0001', 'token')).rejects.toMatchObject({
+        code: ErrorCode.VALIDATION_ERROR,
+      });
+      expect(prisma.order.findFirst).not.toHaveBeenCalled();
     });
   });
 
@@ -295,6 +311,51 @@ describe('PaymentsService (FR-005, NFR-008)', () => {
       expect(menu.invalidate).toHaveBeenCalledWith(OUTLET.id);
       expect(realtime.paymentUpdated).toHaveBeenCalled();
       expect(realtime.orderUpdated).toHaveBeenCalled();
+    });
+
+    it('expire hanya mengembalikan discountedQuantity promo, bukan seluruh quantity (QA #109, S3-17)', async () => {
+      const serverKey = 'secret-key';
+      const { service, prisma } = setup(serverKey);
+
+      prisma.order.findFirst.mockResolvedValue(
+        mockOrder({
+          items: [
+            {
+              id: 'oi-1',
+              menuItemId: TUNA,
+              promoId: 'promo-1',
+              itemNameSnapshot: 'Bakmie Tuna Lada Garam',
+              quantity: 5,
+              discountedQuantity: 2,
+              unitPrice: 35000,
+              discountAmount: 10000,
+              lineTotal: 165000,
+              note: null,
+            },
+          ],
+        }),
+      );
+
+      const orderId = 'MTW-261119-0001';
+      const statusCode = '200';
+      const grossAmount = '35000.00';
+      const signatureKey = crypto
+        .createHash('sha512')
+        .update(`${orderId}${statusCode}${grossAmount}${serverKey}`)
+        .digest('hex');
+
+      await service.handleNotification({
+        order_id: orderId,
+        status_code: statusCode,
+        gross_amount: grossAmount,
+        signature_key: signatureKey,
+        transaction_status: 'expire',
+      });
+
+      expect(prisma.promo.updateMany).toHaveBeenCalledWith({
+        where: { id: 'promo-1', usedQuantity: { gte: 2 } },
+        data: { usedQuantity: { decrement: 2 } },
+      });
     });
   });
 });

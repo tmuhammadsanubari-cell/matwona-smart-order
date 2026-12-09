@@ -1,9 +1,23 @@
 import net from 'node:net';
-import { Inject, Injectable, Logger } from '@nestjs/common';
-import { DEFAULT_PRINTER_STATIONS, ErrorCode, formatRupiah } from 'shared';
-import type { PrinterStationConfig, PrintStationResult, ServiceMode, SplitPrintTicket } from 'shared';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import {
+  DEFAULT_PRINTER_STATIONS,
+  ErrorCode,
+  formatRupiah,
+  isPrivateLanIp,
+  PRINTER_LAN_PORT,
+} from 'shared';
+import type {
+  PrintableStationTicket,
+  PrinterStationConfig,
+  PrintStationResult,
+  PrintTicketTrigger,
+  ServiceMode,
+  SplitPrintTicket,
+} from 'shared';
 import { AppException } from '../../common/app.exception.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
+import { RealtimeService } from '../realtime/realtime.service.js';
 import { orderInclude, type OrderWithItems } from './order.mapper.js';
 
 export type OrderWithStationItems = Omit<OrderWithItems, 'items'> & {
@@ -14,17 +28,35 @@ export type OrderWithStationItems = Omit<OrderWithItems, 'items'> & {
   >;
 };
 
+export type PrintDispatchMode = 'auto' | 'direct' | 'agent';
+
 const SEPARATOR = '================================';
 const DASHES = '--------------------------------';
 
+function validateLanTarget(host: string | null | undefined, port: number | null | undefined): string | null {
+  if (!host?.trim()) return 'IP Address printer LAN belum diatur.';
+  if (!isPrivateLanIp(host)) {
+    return `IP printer "${host}" ditolak: hanya alamat LAN privat (192.168.x.x, 10.x.x.x, 172.16–31.x.x) yang diizinkan.`;
+  }
+  const effectivePort = port ?? PRINTER_LAN_PORT;
+  if (effectivePort !== PRINTER_LAN_PORT) {
+    return `Port printer ${effectivePort} ditolak: printer LAN ESC/POS dibatasi ke port ${PRINTER_LAN_PORT}.`;
+  }
+  return null;
+}
+
 /**
- * Layanan cetak struk kasir & split ticket per station dapur/bar (USB/Bluetooth browser + LAN Ethernet ESC/POS).
+ * Layanan cetak struk kasir & split ticket per station dapur/bar (FR-024, S3-13, S3-20, S3-21).
+ * Mendukung cetak langsung TCP LAN (port 9100, IP privat) dan relay Socket.IO ke agen cetak lokal.
  */
 @Injectable()
 export class PrintService {
   private readonly logger = new Logger('PrintService');
 
-  constructor(@Inject(PrismaService) private readonly prisma: PrismaService) {}
+  constructor(
+    @Inject(PrismaService) private readonly prisma: PrismaService,
+    @Optional() @Inject(RealtimeService) private readonly realtime?: RealtimeService,
+  ) {}
 
   async getSplitTickets(outletId: string, orderId: string): Promise<SplitPrintTicket[]> {
     const [outlet, order] = await Promise.all([
@@ -59,12 +91,30 @@ export class PrintService {
     );
   }
 
-  async printOrder(outletId: string, orderId: string, stationId?: string): Promise<PrintStationResult[]> {
+  async printOrder(
+    outletId: string,
+    orderId: string,
+    stationId?: string,
+    mode: PrintDispatchMode = 'auto',
+  ): Promise<PrintStationResult[]> {
     const tickets = await this.getSplitTickets(outletId, orderId);
     const targets = stationId ? tickets.filter((t) => t.stationId === stationId) : tickets;
 
     if (targets.length === 0) {
       throw new AppException(ErrorCode.NOT_FOUND, 'Tiket untuk station printer tersebut tidak ditemukan pada pesanan ini.');
+    }
+
+    const useAgent = mode === 'agent' || (mode === 'auto' && process.env.PRINT_DISPATCH_MODE === 'agent');
+
+    if (useAgent && this.realtime) {
+      const printable = targets.map(withEscPosBase64);
+      this.realtime.printTickets(outletId, {
+        orderId,
+        orderCode: targets[0]!.orderCode,
+        trigger: 'MANUAL',
+        tickets: printable,
+        triggeredAt: new Date().toISOString(),
+      });
     }
 
     const results: PrintStationResult[] = [];
@@ -75,33 +125,93 @@ export class PrintService {
           stationName: ticket.stationName,
           type: ticket.type,
           success: true,
+          dispatchedVia: 'BROWSER',
           message: 'Siap dicetak lewat dialog browser / printer Bluetooth perangkat kasir.',
         });
         continue;
       }
 
-      if (!ticket.host) {
+      const hostErr = validateLanTarget(ticket.host, ticket.port);
+      if (hostErr) {
         results.push({
           stationId: ticket.stationId,
           stationName: ticket.stationName,
           type: ticket.type,
           success: false,
-          message: `IP Address printer LAN untuk ${ticket.stationName} belum diatur.`,
+          message: `${ticket.stationName}: ${hostErr}`,
+        });
+        continue;
+      }
+
+      if (useAgent && this.realtime) {
+        results.push({
+          stationId: ticket.stationId,
+          stationName: ticket.stationName,
+          type: ticket.type,
+          success: true,
+          dispatchedVia: 'PRINT_AGENT',
+          message: `Tiket dikirim ke agen cetak lokal (${ticket.host}:${ticket.port ?? PRINTER_LAN_PORT}).`,
         });
         continue;
       }
 
       const buf = encodeEscPosTicket(ticket);
-      const sent = await this.sendToLanPrinter(ticket.host, ticket.port ?? 9100, buf);
+      const sent = await this.sendToLanPrinter(ticket.host!, ticket.port ?? PRINTER_LAN_PORT, buf);
       results.push({
         stationId: ticket.stationId,
         stationName: ticket.stationName,
         type: ticket.type,
         success: sent.ok,
+        dispatchedVia: 'DIRECT_LAN',
         message: sent.message,
       });
     }
     return results;
+  }
+
+  /**
+   * Pancarkan cetak otomatis tiket station saat pesanan lunas (SELF_PICKUP_PAGER) atau
+   * dikonfirmasi (TABLE_SERVICE). Non-blocking: kegagalan hanya dicatat di log (FR-024, S3-21).
+   */
+  async dispatchAutoPrint(
+    outletId: string,
+    orderId: string,
+    trigger: Extract<PrintTicketTrigger, 'AUTO_PAID' | 'AUTO_CONFIRMED'>,
+  ): Promise<void> {
+    try {
+      const tickets = await this.getSplitTickets(outletId, orderId);
+      if (!tickets.length) return;
+
+      const printable = tickets.map(withEscPosBase64);
+      this.realtime?.printTickets(outletId, {
+        orderId,
+        orderCode: tickets[0]!.orderCode,
+        trigger,
+        tickets: printable,
+        triggeredAt: new Date().toISOString(),
+      });
+
+      if (process.env.PRINT_AUTO_DIRECT_LAN === 'true') {
+        for (const ticket of tickets) {
+          if (ticket.type !== 'NETWORK_LAN') continue;
+          const hostErr = validateLanTarget(ticket.host, ticket.port);
+          if (hostErr) {
+            this.logger.warn(`Auto-print ${ticket.orderCode} [${ticket.stationId}] dilewati: ${hostErr}`);
+            continue;
+          }
+          const res = await this.sendToLanPrinter(
+            ticket.host!,
+            ticket.port ?? PRINTER_LAN_PORT,
+            encodeEscPosTicket(ticket),
+          );
+          if (!res.ok) {
+            this.logger.warn(`Auto-print ${ticket.orderCode} [${ticket.stationId}] gagal: ${res.message}`);
+          }
+        }
+      }
+    } catch (err) {
+      this.logger.warn(`Gagal memicu auto-print untuk order ${orderId}: ${(err as Error)?.message ?? err}`);
+    }
   }
 
   async testPrinter(outletId: string, stationId: string): Promise<PrintStationResult> {
@@ -118,26 +228,29 @@ export class PrintService {
         stationName: station.name,
         type: station.type,
         success: true,
+        dispatchedVia: 'BROWSER',
         message: `Station "${station.name}" menggunakan mode browser/Bluetooth (cetak via tombol Cetak Struk di kasir).`,
       };
     }
 
-    if (!station.host) {
+    const hostErr = validateLanTarget(station.host, station.port);
+    if (hostErr) {
       return {
         stationId: station.id,
         stationName: station.name,
         type: station.type,
         success: false,
-        message: 'IP Address printer LAN belum diisi.',
+        message: hostErr,
       };
     }
 
+    const effectivePort = station.port ?? PRINTER_LAN_PORT;
     const testTicket: SplitPrintTicket = {
       stationId: station.id,
       stationName: station.name,
       type: station.type,
       host: station.host,
-      port: station.port ?? 9100,
+      port: effectivePort,
       orderCode: 'TEST-PRINTER',
       table: 'UJI',
       customerName: 'Tes Koneksi LAN',
@@ -151,7 +264,7 @@ export class PrintService {
           quantity: 1,
           unitPrice: 0,
           lineTotal: 0,
-          note: `${station.brand ?? 'Thermal'} · ${station.host}:${station.port ?? 9100}`,
+          note: `${station.brand ?? 'Thermal'} · ${station.host}:${effectivePort}`,
           categoryName: 'Sistem',
         },
       ],
@@ -160,7 +273,7 @@ export class PrintService {
         `   TEST PRINTER: ${station.name.toUpperCase()}`,
         SEPARATOR,
         `Merek : ${station.brand ?? 'Generic ESC/POS'}`,
-        `Host  : ${station.host}:${station.port ?? 9100}`,
+        `Host  : ${station.host}:${effectivePort}`,
         `Waktu : ${new Date().toLocaleString('id-ID')}`,
         DASHES,
         'Printer LAN terhubung dengan baik.',
@@ -168,12 +281,31 @@ export class PrintService {
       ].join('\n'),
     };
 
-    const res = await this.sendToLanPrinter(station.host, station.port ?? 9100, encodeEscPosTicket(testTicket));
+    if (process.env.PRINT_DISPATCH_MODE === 'agent' && this.realtime) {
+      this.realtime.printTickets(outletId, {
+        orderId: 'test',
+        orderCode: 'TEST-PRINTER',
+        trigger: 'TEST',
+        tickets: [withEscPosBase64(testTicket)],
+        triggeredAt: new Date().toISOString(),
+      });
+      return {
+        stationId: station.id,
+        stationName: station.name,
+        type: station.type,
+        success: true,
+        dispatchedVia: 'PRINT_AGENT',
+        message: `Tiket tes dikirim ke agen cetak lokal (${station.host}:${effectivePort}).`,
+      };
+    }
+
+    const res = await this.sendToLanPrinter(station.host!, effectivePort, encodeEscPosTicket(testTicket));
     return {
       stationId: station.id,
       stationName: station.name,
       type: station.type,
       success: res.ok,
+      dispatchedVia: 'DIRECT_LAN',
       message: res.message,
     };
   }
@@ -224,6 +356,13 @@ export class PrintService {
   }
 }
 
+export function withEscPosBase64(ticket: SplitPrintTicket): PrintableStationTicket {
+  return {
+    ...ticket,
+    escPosBase64: encodeEscPosTicket(ticket).toString('base64'),
+  };
+}
+
 export function buildSplitTickets(
   order: OrderWithStationItems,
   stations: PrinterStationConfig[],
@@ -233,6 +372,7 @@ export function buildSplitTickets(
 ): SplitPrintTicket[] {
   const stationById = new Map(stations.map((s) => [s.id, s]));
   const tableLabel = order.table?.label ?? '-';
+  const pagerNumber = order.pagerNumber ?? null;
   const timeStr = new Date(order.createdAt).toLocaleString('id-ID');
 
   const cashierStation = stationById.get('cashier') ?? DEFAULT_PRINTER_STATIONS[0]!;
@@ -253,6 +393,7 @@ export function buildSplitTickets(
     SEPARATOR,
     `Order  : ${order.orderCode}`,
     `Meja   : ${tableLabel}`,
+    ...(pagerNumber ? [`Pager  : ${pagerNumber}`] : []),
     `Waktu  : ${timeStr}`,
     `Nama   : ${order.customerName}`,
     DASHES,
@@ -281,6 +422,7 @@ export function buildSplitTickets(
       port: cashierStation.port,
       orderCode: order.orderCode,
       table: tableLabel,
+      ...(pagerNumber !== null ? { pagerNumber } : {}),
       customerName: order.customerName,
       createdAt: order.createdAt.toISOString(),
       paymentMethod: order.paymentMethod,
@@ -317,6 +459,7 @@ export function buildSplitTickets(
       `  [TIKET ${stationCfg.name.toUpperCase()}]`,
       SEPARATOR,
       `MEJA   : ${tableLabel}   (${order.customerName})`,
+      ...(pagerNumber ? [`PAGER  : ${pagerNumber}`] : []),
       `ORDER  : ${order.orderCode}`,
       `WAKTU  : ${timeStr}`,
       DASHES,
@@ -335,6 +478,7 @@ export function buildSplitTickets(
       port: stationCfg.port,
       orderCode: order.orderCode,
       table: tableLabel,
+      ...(pagerNumber !== null ? { pagerNumber } : {}),
       customerName: order.customerName,
       createdAt: order.createdAt.toISOString(),
       paymentMethod: order.paymentMethod,
@@ -352,12 +496,15 @@ export function buildSplitTickets(
 export function encodeEscPosTicket(ticket: SplitPrintTicket): Buffer {
   const ESC = 0x1b;
   const GS = 0x1d;
+  const headerLine = ticket.pagerNumber
+    ? `MEJA ${sanitizeAscii(ticket.table)} | PAGER ${sanitizeAscii(ticket.pagerNumber)}\n`
+    : `MEJA ${sanitizeAscii(ticket.table)}\n`;
   const chunks: Buffer[] = [
     Buffer.from([ESC, 0x40]), // Initialize printer
     Buffer.from([ESC, 0x61, 0x01]), // Center align
     Buffer.from([GS, 0x21, 0x11]), // Double width + height
     Buffer.from(`${sanitizeAscii(ticket.stationName.toUpperCase())}\n`, 'ascii'),
-    Buffer.from(`MEJA ${sanitizeAscii(ticket.table)}\n`, 'ascii'),
+    Buffer.from(headerLine, 'ascii'),
     Buffer.from([GS, 0x21, 0x00]), // Normal font
     Buffer.from([ESC, 0x61, 0x00]), // Left align
     Buffer.from(`${sanitizeAscii(ticket.plainText)}\n\n\n`, 'ascii'),

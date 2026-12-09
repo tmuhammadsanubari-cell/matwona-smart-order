@@ -1,4 +1,4 @@
-import { ErrorCode, OrderStatus, PaymentMethod, PaymentStatus } from 'shared';
+import { ErrorCode, OrderStatus, PaymentMethod, PaymentStatus, type ServiceMode } from 'shared';
 import { AppException } from '../../common/app.exception.js';
 
 /**
@@ -21,6 +21,8 @@ export interface OrderStateSnapshot {
   status: OrderStatus;
   paymentMethod: PaymentMethod;
   paymentStatus: PaymentStatus;
+  /** Mode layanan outlet (FR-026, S3-18). Pada SELF_PICKUP_PAGER, bayar di kasir wajib PAID sebelum CONFIRMED. */
+  serviceMode?: ServiceMode;
 }
 
 export function canTransition(order: OrderStateSnapshot, next: OrderStatus): boolean {
@@ -46,6 +48,19 @@ export function assertTransition(order: OrderStateSnapshot, next: OrderStatus): 
     throw new AppException(
       ErrorCode.PAYMENT_NOT_COMPLETED,
       'Pesanan QRIS belum lunas sehingga belum bisa diproses.',
+    );
+  }
+
+  // Mode self pick-up pager (FR-026, S3-18): bayar di kasir wajib lunas sebelum dikonfirmasi dapur
+  if (
+    next === 'CONFIRMED' &&
+    order.serviceMode === 'SELF_PICKUP_PAGER' &&
+    order.paymentMethod === 'CASHIER' &&
+    order.paymentStatus !== 'PAID'
+  ) {
+    throw new AppException(
+      ErrorCode.PAYMENT_NOT_COMPLETED,
+      'Pada mode self pick-up, pesanan bayar di kasir wajib dilunasi terlebih dahulu sebelum dikonfirmasi.',
     );
   }
 

@@ -1,12 +1,14 @@
 import crypto from 'node:crypto';
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ErrorCode, type MidtransNotificationPayload, type PaymentInitiateResponse } from 'shared';
 import { AppException } from '../../common/app.exception.js';
 import { PaymentProvider, PaymentRecordStatus, PaymentStatus, OrderStatus, type Prisma } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { PublicMenuService } from '../menu/public-menu.service.js';
-import { orderInclude, toStaffOrderDto, type OrderWithItems } from '../orders/order.mapper.js';
+import { restorePromoQuota } from '../orders/order-pricing.js';
+import { orderInclude, resolveOrderServiceMode, toStaffOrderDto, type OrderWithItems } from '../orders/order.mapper.js';
+import { PrintService } from '../orders/print.service.js';
 import { RealtimeService } from '../realtime/realtime.service.js';
 import { TablesService } from '../tables/tables.service.js';
 
@@ -20,6 +22,7 @@ export class PaymentsService {
     @Inject(TablesService) private readonly tables: TablesService,
     @Inject(RealtimeService) private readonly realtime: RealtimeService,
     @Inject(PublicMenuService) private readonly menu: PublicMenuService,
+    @Optional() @Inject(PrintService) private readonly printService?: PrintService,
   ) {}
 
   /**
@@ -29,9 +32,10 @@ export class PaymentsService {
   async createQrisCharge(orderCode: string, tableToken: string): Promise<PaymentInitiateResponse> {
     const { table, outlet } = await this.tables.resolveToken(tableToken);
 
-    const outletMeta = this.prisma.outlet?.findUnique
-      ? await this.prisma.outlet.findUnique({ where: { id: outlet.id }, select: { qrisEnabled: true } })
-      : null;
+    const outletMeta = await this.prisma.outlet.findUnique({
+      where: { id: outlet.id },
+      select: { qrisEnabled: true },
+    });
     if (outletMeta?.qrisEnabled === false) {
       throw new AppException(ErrorCode.VALIDATION_ERROR, 'Pembayaran QRIS sedang dinonaktifkan oleh outlet.');
     }
@@ -264,6 +268,9 @@ export class PaymentsService {
       });
 
       this.realtime.paymentUpdated(order.outletId, toStaffOrderDto(updatedOrder));
+      if (resolveOrderServiceMode(updatedOrder) === 'SELF_PICKUP_PAGER' && this.printService) {
+        void this.printService.dispatchAutoPrint(order.outletId, order.id, 'AUTO_PAID');
+      }
       return { success: true, status: 'PAID' };
     }
 
@@ -340,24 +347,13 @@ export class PaymentsService {
 
   private async restoreOrderStock(tx: Prisma.TransactionClient, order: OrderWithItems): Promise<boolean> {
     const quantities = new Map<string, number>();
-    const byPromo = new Map<string, number>();
     for (const item of order.items) {
       if (item.menuItemId) {
         quantities.set(item.menuItemId, (quantities.get(item.menuItemId) ?? 0) + item.quantity);
       }
-      if (item.promoId) {
-        byPromo.set(item.promoId, (byPromo.get(item.promoId) ?? 0) + item.quantity);
-      }
     }
 
-    if (tx.promo?.updateMany) {
-      for (const [promoId, qty] of byPromo) {
-        await tx.promo.updateMany({
-          where: { id: promoId, usedQuantity: { gte: qty } },
-          data: { usedQuantity: { decrement: qty } },
-        });
-      }
-    }
+    await restorePromoQuota(tx, order.items);
 
     let changed = false;
     for (const [menuItemId, quantity] of [...quantities].sort(([a], [b]) => a.localeCompare(b))) {

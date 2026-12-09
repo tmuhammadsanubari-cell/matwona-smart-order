@@ -1,0 +1,68 @@
+# Template Knative / Google Cloud Run untuk NestJS API (S1-13 staging & R-01 production).
+# Ganti PROJECT_ID, REGION, IMAGE_TAG, dan Secret Manager sesuai proyek GCP Anda.
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: matwona-api
+  annotations:
+    run.googleapis.com/ingress: all
+spec:
+  template:
+    metadata:
+      annotations:
+        # Staging: 0 (hemat biaya); Production (R-01): ubah menjadi "1" agar bebas cold-start
+        autoscaling.knative.dev/minScale: "0"
+        autoscaling.knative.dev/maxScale: "5"
+        run.googleapis.com/cpu-throttling: "false"
+    spec:
+      containerConcurrency: 80
+      timeoutSeconds: 300
+      containers:
+        - image: REGION-docker.pkg.dev/PROJECT_ID/matwona/api:IMAGE_TAG
+          ports:
+            - name: http1
+              containerPort: 8080
+          env:
+            - name: NODE_ENV
+              value: production
+            - name: TRUST_PROXY_HOPS
+              value: "1"
+            - name: COOKIE_SECURE
+              value: "true"
+            - name: POS_SYNC_ADAPTER
+              value: olsera-csv
+            - name: PRINT_DISPATCH_MODE
+              value: agent
+            - name: BCRYPT_COST
+              value: "12"
+            - name: WEB_ORIGIN
+              value: https://matwona.vercel.app
+            - name: PUBLIC_WEB_URL
+              value: https://matwona.vercel.app
+            - name: RECO_SERVICE_URL
+              value: https://matwona-reco-HASH.a.run.app
+            # Pasang secret berikut dari GCP Secret Manager saat deploy:
+            # DATABASE_URL, REDIS_URL, JWT_ACCESS_SECRET, JWT_REFRESH_SECRET,
+            # INTERNAL_API_KEY, MIDTRANS_SERVER_KEY, MIDTRANS_CLIENT_KEY,
+            # CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET
+          resources:
+            limits:
+              cpu: "1"
+              memory: 512Mi
+          startupProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            failureThreshold: 12
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            periodSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: 8080
+            periodSeconds: 15

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { OrderStatus, PaymentMethod, PaymentStatus } from '../enums.js';
+import type { ServiceMode } from './outlet.schema.js';
 
 // Sumber: PRD 2.2.2 (acceptance criteria) & 4.3 (contoh POST /public/orders)
 
@@ -61,6 +62,8 @@ export interface PublicOrderDto {
   subtotalAmount: number;
   discountAmount: number;
   totalAmount: number;
+  pagerNumber?: string | null;
+  serviceMode?: ServiceMode;
   items: PublicOrderItemDto[];
   createdAt: string;
 }
@@ -102,3 +105,40 @@ export const cancelOrderSchema = z.object({
   reason: z.string().trim().min(5, 'Alasan minimal 5 karakter').max(200),
 });
 export type CancelOrderInput = z.infer<typeof cancelOrderSchema>;
+
+export const markPaidSchema = z
+  .object({
+    pagerNumber: z
+      .string()
+      .trim()
+      .max(20, 'Nomor pager maksimal 20 karakter')
+      .optional()
+      .or(z.literal('').transform(() => undefined)),
+  })
+  .optional()
+  .default({});
+export type MarkPaidInput = z.infer<typeof markPaidSchema>;
+
+export const orderPreviewSchema = z.object({
+  items: z.array(createOrderItemSchema).min(1, 'Keranjang masih kosong').max(50),
+});
+export type OrderPreviewInput = z.infer<typeof orderPreviewSchema>;
+
+export interface OrderPricePreviewLineDto {
+  menuItemId: string;
+  name: string;
+  quantity: number;
+  discountedQuantity: number;
+  unitPrice: number;
+  discountAmount: number;
+  lineTotal: number;
+  promoId: string | null;
+  promoTitle: string | null;
+}
+
+export interface OrderPricePreviewDto {
+  subtotalAmount: number;
+  discountAmount: number;
+  totalAmount: number;
+  lines: OrderPricePreviewLineDto[];
+}
