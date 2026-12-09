@@ -107,8 +107,22 @@ export class OrdersService {
   /**
    * Pratinjau harga & diskon promo keranjang tanpa membuat pesanan/mengurangi stok (FR-004, FR-020).
    */
-  async preview(input: OrderPreviewInput, tableToken: string, now = new Date()): Promise<OrderPricePreviewDto> {
-    const { outlet } = await this.tables.resolveToken(tableToken);
+  async preview(
+    input: OrderPreviewInput,
+    tableToken: string,
+    ip?: string,
+    now = new Date(),
+  ): Promise<OrderPricePreviewDto> {
+    const { table, outlet } = await this.tables.resolveToken(tableToken);
+    if (ip) {
+      const allowed = await Promise.all([
+        this.rateLimit.hit(`rl:preview:table:${table.id}`, 60, 60),
+        this.rateLimit.hit(`rl:preview:ip:${ip}`, 60, 60),
+      ]);
+      if (allowed.includes(false)) {
+        throw new AppException(ErrorCode.RATE_LIMITED, 'Terlalu banyak permintaan pratinjau harga. Coba lagi sebentar.');
+      }
+    }
     const ids = [...new Set(input.items.map((i) => i.menuItemId))];
     const todayWib = wibDateOnly(now);
 

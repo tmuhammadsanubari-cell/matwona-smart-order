@@ -1,14 +1,17 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { ErrorCode, SocketEvent } from 'shared';
 import type { PublicOrderDto } from 'shared';
 import { ApiClientError, apiFetch } from '@/lib/api';
 import { activeOrderForTable, rememberOrder } from '@/lib/placed-orders';
+import { useCart } from '@/stores/cart';
 import { connectRealtime } from '@/lib/socket';
 import { OrderStatusView } from './order-status-view';
 
 vi.mock('@/lib/api', async (importOriginal) => ({ ...(await importOriginal<typeof import('@/lib/api')>()), apiFetch: vi.fn() }));
 vi.mock('@/lib/socket', () => ({ connectRealtime: vi.fn() }));
+const push = vi.fn();
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }));
 const fetchMock = vi.mocked(apiFetch);
 
 /** Socket palsu: simpan handler agar test bisa memicu event server. */
@@ -57,6 +60,8 @@ function renderStatus() {
 
 beforeEach(() => {
   localStorage.clear();
+  useCart.setState({ tableToken: null, lines: [] });
+  push.mockReset();
   fetchMock.mockReset();
   socket = fakeSocket();
   vi.mocked(connectRealtime).mockReset().mockReturnValue(socket as never);
@@ -144,6 +149,18 @@ describe('Status pesanan (FR-007)', () => {
 });
 
 describe('Status pesanan dibatalkan', () => {
+  it('QRIS gagal restores items and opens checkout for a new payment choice', async () => {
+    rememberOrder({ code: CODE, outlet: 'matwona', tableToken: TOKEN, createdAt: new Date().toISOString() });
+    fetchMock.mockResolvedValue({ ...ORDER, paymentMethod: 'QRIS', paymentStatus: 'FAILED', status: 'CANCELLED' });
+    renderStatus();
+    fireEvent.click(await screen.findByRole('button', { name: 'Pilih ulang metode pembayaran' }));
+    expect(useCart.getState().lines).toMatchObject([
+      { menuItemId: 't1', quantity: 2, note: 'pedas' },
+      { menuItemId: 'm1', quantity: 1 },
+    ]);
+    expect(push).toHaveBeenCalledWith(`/m/matwona/t/${TOKEN}/checkout`);
+    expect(fetchMock).not.toHaveBeenCalledWith(`/public/orders/${CODE}/pay`, expect.anything());
+  });
   it('tanpa timeline, headline menyebut dibatalkan', async () => {
     rememberOrder({ code: CODE, outlet: 'matwona', tableToken: TOKEN, createdAt: new Date().toISOString() });
     fetchMock.mockResolvedValue({ ...ORDER, status: 'CANCELLED' });

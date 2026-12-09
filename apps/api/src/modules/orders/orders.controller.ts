@@ -64,9 +64,10 @@ export class PublicOrdersController {
   @Post('preview')
   async preview(
     @Headers(ORDER_HEADER.TABLE_TOKEN) tableToken: string | undefined,
+    @Ip() ip: string,
     @Body(new ZodValidationPipe(orderPreviewSchema)) body: OrderPreviewInput,
   ): Promise<ApiSuccess<OrderPricePreviewDto>> {
-    return { success: true, data: await this.orders.preview(body, tableToken ?? '') };
+    return { success: true, data: await this.orders.preview(body, tableToken ?? '', ip) };
   }
 
   @Get(':code')

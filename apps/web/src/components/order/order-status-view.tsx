@@ -2,6 +2,7 @@
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { ErrorCode, formatRupiah, PAYMENT_STATUS_LABEL, SocketEvent } from 'shared';
 import type { OrderUpdatedEvent, PaymentInitiateResponse, PaymentUpdatedEvent, PublicOrderDto } from 'shared';
@@ -12,6 +13,7 @@ import { orderProgress } from '@/lib/order-progress';
 import { markOrderDone, parsePlacedOrders, readPlacedOrdersRaw, subscribePlacedOrders } from '@/lib/placed-orders';
 import { connectRealtime } from '@/lib/socket';
 import { PAYMENT_STATUS_TONE } from '@/lib/status-tone';
+import { useCart } from '@/stores/cart';
 import { BowlIllustration } from './illustrations';
 
 /** Polling saat WebSocket putus (PRD 2.2.4). */
@@ -27,6 +29,7 @@ export interface OrderStatusViewProps {
  * putus. Hanya bisa dibuka dari perangkat yang memesan (kode + token meja yang cocok, PRD 2.2.4).
  */
 export function OrderStatusView({ outlet, code }: OrderStatusViewProps) {
+  const router = useRouter();
   const queryClient = useQueryClient();
   // Server: undefined (localStorage belum ada) → render pertama klien sama, lalu dibaca dari storage.
   const raw = useSyncExternalStore(subscribePlacedOrders, readPlacedOrdersRaw, () => undefined);
@@ -55,7 +58,7 @@ export function OrderStatusView({ outlet, code }: OrderStatusViewProps) {
         method: 'POST',
         tableToken: placed!.tableToken,
       }),
-    enabled: Boolean(placed && order?.paymentMethod === 'QRIS' && order?.paymentStatus !== 'PAID'),
+    enabled: Boolean(placed && order?.paymentMethod === 'QRIS' && order?.status !== 'CANCELLED' && order?.paymentStatus === 'PENDING'),
     staleTime: 5 * 60 * 1000,
   });
 
@@ -119,6 +122,17 @@ export function OrderStatusView({ outlet, code }: OrderStatusViewProps) {
 
   if (!order || !progress || !placed) return null;
   const menuHref = `/m/${outlet}/t/${encodeURIComponent(placed.tableToken)}`;
+  const canRetryPayment = order.paymentMethod === 'QRIS' && order.status === 'CANCELLED' &&
+    (order.paymentStatus === 'FAILED' || order.paymentStatus === 'EXPIRED');
+  const retryPayment = () => {
+    const cart = useCart.getState();
+    cart.bindTable(placed.tableToken);
+    cart.clear();
+    for (const item of order.items) {
+      cart.add({ menuItemId: item.menuItemId, name: item.name, unitPrice: item.unitPrice, note: item.note ?? undefined }, item.quantity);
+    }
+    router.push(`${menuHref}/checkout`);
+  };
   const currentIndex = progress.steps.findIndex((step) => step.state === 'current');
   const steps: ProgressStep[] = progress.steps.map((step, index) => ({
     ...step,
@@ -174,7 +188,15 @@ export function OrderStatusView({ outlet, code }: OrderStatusViewProps) {
           </p>
         </div>
 
-        {order.paymentMethod === 'QRIS' && order.paymentStatus !== 'PAID' && (
+        {canRetryPayment && (
+          <Card className="flex flex-col gap-3 border-primary/30">
+            <p className="text-sm text-ink">Pembayaran QRIS gagal atau kedaluwarsa. Periksa kembali pesananmu, lalu pilih metode pembayaran baru.</p>
+            <Button size="lg" fullWidth onClick={retryPayment}>Pilih ulang metode pembayaran</Button>
+            <p className="text-xs text-muted">Pesanan sebelumnya sudah dibatalkan; pengiriman ulang akan membuat pesanan baru dengan harga dan stok terbaru.</p>
+          </Card>
+        )}
+
+        {order.paymentMethod === 'QRIS' && order.paymentStatus === 'PENDING' && order.status !== 'CANCELLED' && (
           <Card className="flex flex-col items-center gap-3 border-2 border-primary/30 p-5 text-center bg-white shadow-xs">
             <div className="flex items-center gap-2">
               <span className="font-mono font-black text-xs tracking-wider bg-rose-600 text-white px-2 py-0.5 rounded">QRIS</span>

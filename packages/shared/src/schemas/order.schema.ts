@@ -26,6 +26,32 @@ export const createOrderItemSchema = z.object({
   expectedUnitPrice: z.number().int().nonnegative().optional(),
 });
 
+export const orderPricePreviewSchema = z.object({
+  items: z.array(createOrderItemSchema).min(1, 'Keranjang masih kosong').max(50),
+});
+export type OrderPricePreviewInput = z.infer<typeof orderPricePreviewSchema>;
+export const orderPreviewSchema = orderPricePreviewSchema;
+export type OrderPreviewInput = OrderPricePreviewInput;
+
+export interface OrderPricePreviewLineDto {
+  menuItemId: string;
+  name: string;
+  quantity: number;
+  discountedQuantity: number;
+  unitPrice: number;
+  discountAmount: number;
+  lineTotal: number;
+  promoId: string | null;
+  promoTitle: string | null;
+}
+
+export interface OrderPricePreviewDto {
+  subtotalAmount: number;
+  discountAmount: number;
+  totalAmount: number;
+  lines?: OrderPricePreviewLineDto[];
+}
+
 export const createOrderSchema = z.object({
   customerName: z.string().trim().min(2, 'Nama minimal 2 karakter').max(50, 'Nama maksimal 50 karakter'),
   customerPhone: z
@@ -118,27 +144,3 @@ export const markPaidSchema = z
   .optional()
   .default({});
 export type MarkPaidInput = z.infer<typeof markPaidSchema>;
-
-export const orderPreviewSchema = z.object({
-  items: z.array(createOrderItemSchema).min(1, 'Keranjang masih kosong').max(50),
-});
-export type OrderPreviewInput = z.infer<typeof orderPreviewSchema>;
-
-export interface OrderPricePreviewLineDto {
-  menuItemId: string;
-  name: string;
-  quantity: number;
-  discountedQuantity: number;
-  unitPrice: number;
-  discountAmount: number;
-  lineTotal: number;
-  promoId: string | null;
-  promoTitle: string | null;
-}
-
-export interface OrderPricePreviewDto {
-  subtotalAmount: number;
-  discountAmount: number;
-  totalAmount: number;
-  lines: OrderPricePreviewLineDto[];
-}

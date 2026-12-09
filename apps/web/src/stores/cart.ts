@@ -51,7 +51,9 @@ export const useCart = create<CartState>()(
           if (existing) {
             return {
               lines: s.lines.map((l) =>
-                l.menuItemId === line.menuItemId ? { ...l, quantity: clampQty(l.quantity + qty) } : l,
+                l.menuItemId === line.menuItemId
+                  ? { ...l, quantity: clampQty(l.quantity + qty), ...(l.fromRecommendation || line.fromRecommendation ? { fromRecommendation: true } : {}) }
+                  : l,
               ),
             };
           }

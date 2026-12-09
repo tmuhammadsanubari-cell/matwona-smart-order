@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import LandingPage from './page';
+import LandingPage, { metadata, revalidate } from './page';
 
 const SYSTEM_PATHS = /^\/(m|login|cashier|admin)(\/|$)/;
 
@@ -11,6 +11,14 @@ function systemLinks() {
 }
 
 describe('LandingPage (FR-012)', () => {
+  it('renders ISR metadata and Restaurant structured data for the outlet', () => {
+    render(<LandingPage />);
+    expect(revalidate).toBe(300);
+    expect(metadata.title).toBe('Matwona Bandung | Tuna dan Ayam Kampung');
+    const structured = JSON.parse(document.querySelector('script[type="application/ld+json"]')!.textContent!);
+    expect(structured).toMatchObject({ '@type': 'Restaurant', name: 'Matwona', telephone: '+62 851-3983-9347' });
+    expect(structured.address.streetAddress).toContain('Jl. Palasari No. 22');
+  });
   it('does not link to the ordering system or staff pages', () => {
     render(<LandingPage />);
 
@@ -20,7 +28,7 @@ describe('LandingPage (FR-012)', () => {
   it('keeps the menu detail sheet read-only', () => {
     render(<LandingPage />);
 
-    fireEvent.click(screen.getAllByRole('button', { name: /^Lihat detail / })[0]!);
+    fireEvent.click(screen.getByRole('button', { name: /Matwona Sambal Matah Reguler/ }));
 
     expect(screen.getByRole('dialog')).toBeTruthy();
     expect(systemLinks()).toEqual([]);

@@ -1,10 +1,11 @@
 'use client';
 
 import Image from 'next/image';
-import { useState } from 'react';
-import { MATWONA_CATALOG, formatRupiah, type CatalogItem } from 'shared';
+import { useEffect, useState } from 'react';
+import { MATWONA_CATALOG, formatRupiah, type CatalogItem, type CatalogSection, type PublicMenu } from 'shared';
 import { Reveal } from '@/components/landing/reveal';
 import { BottomSheet } from '@/components/ui/bottom-sheet';
+import { apiFetch } from '@/lib/api';
 
 const PRINTED_MENUS = [
   { title: 'Olahan Tuna & Alacarte', src: '/menu/menu-tuna.webp', width: 1600, height: 1131 },
@@ -21,15 +22,38 @@ const PRINTED_MENUS = [
     height: 1600,
   },
 ];
-const MENU_COUNT = MATWONA_CATALOG.reduce((count, section) => count + section.items.length, 0);
+function toCatalog(menu: PublicMenu): CatalogSection[] {
+  return menu.categories.map((category) => ({
+    id: category.id,
+    name: category.name,
+    items: category.items.map((item) => ({
+      sku: item.id,
+      name: item.name,
+      price: item.price,
+      description: item.description ?? '',
+      ...(item.imageUrl ? { imageUrl: item.imageUrl } : {}),
+      ...(item.spiceLevel ? { spicy: true, spiceLevel: item.spiceLevel } : {}),
+    })),
+  }));
+}
 
 /** Buku menu publik; gaya editorial yang sama, dengan isi dari menu mitra. */
 export function LandingMenu() {
   const [query, setQuery] = useState('');
+  const [liveCatalog, setLiveCatalog] = useState<CatalogSection[] | null>(null);
   const [activeItem, setActiveItem] = useState<(CatalogItem & { category: string }) | null>(null);
   const [artwork, setArtwork] = useState<(typeof PRINTED_MENUS)[number] | null>(null);
   const search = query.trim().toLocaleLowerCase('id');
-  const sections = MATWONA_CATALOG.map((section) => ({
+  useEffect(() => {
+    let active = true;
+    void apiFetch<PublicMenu>('/public/outlets/matwona/menu')
+      .then((menu) => { if (active) setLiveCatalog(toCatalog(menu)); })
+      .catch(() => { /* Printed catalog remains readable if the live API is offline. */ });
+    return () => { active = false; };
+  }, []);
+  const catalog = liveCatalog ?? MATWONA_CATALOG;
+  const menuCount = catalog.reduce((count, section) => count + section.items.length, 0);
+  const sections = catalog.map((section) => ({
     ...section,
     items: section.items.filter((item) =>
       `${item.name} ${item.description} ${section.name}`.toLocaleLowerCase('id').includes(search),
@@ -96,7 +120,7 @@ export function LandingMenu() {
           <p role="status" className="text-xs text-muted">
             {search
               ? `${resultCount} menu ditemukan`
-              : `${MENU_COUNT} pilihan untuk menemani makanmu`}{' '}
+              : `${menuCount} pilihan untuk menemani makanmu`}{' '}
             · Ketuk menu untuk melihat detail
           </p>
         </div>
@@ -127,7 +151,6 @@ export function LandingMenu() {
                     key={item.sku}
                     type="button"
                     onClick={() => setActiveItem({ ...item, category: section.name })}
-                    aria-label={`Lihat detail ${item.name}, ${formatRupiah(item.price)}`}
                     className="group flex min-h-16 w-full items-start justify-between gap-3 border-b border-line py-4 text-left transition-colors hover:bg-cream/60"
                   >
                     <span className="flex min-w-0 flex-1 flex-col gap-1">

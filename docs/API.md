@@ -58,7 +58,8 @@ Catatan implementasi (S1-06):
 - `Idempotency-Key` yang sudah dipakai → 409 `DUPLICATE_REQUEST` dengan `details.order` = pesanan awal (hanya jika meja sama; meja lain tanpa `details`). Request ulang tidak dihitung rate limit.
 - Rate limit (NFR-009): maks. `ORDER_RATE_LIMIT_MAX` (5) pesanan per `ORDER_RATE_LIMIT_WINDOW_SEC` (600 dtk) per meja **dan** per IP → 429 `RATE_LIMITED`. Counter di Redis; bila Redis mati, memakai counter in-memory per instance. IP klien diambil dari `X-Forwarded-For` sesuai `TRUST_PROXY_HOPS` (default 1, untuk Cloud Run).
 - Token tidak valid/kosong/meja nonaktif → 400 `INVALID_TABLE_TOKEN`. Header `Idempotency-Key` bukan UUID → 400 `VALIDATION_ERROR`.
-- Diskon promo selalu 0 sampai S3-08. Setelah commit, `order.created` dipancarkan ke room kasir (S1-08).
+- Diskon promo dihitung di server saat pesanan dibuat. Setelah commit, `order.created` dipancarkan ke room kasir (S1-08).
+- `POST /public/orders/preview` menerima header `X-Table-Token` dan body `{ items: [{ menuItemId, quantity, expectedUnitPrice?, fromRecommendation? }] }`. Respons `{ subtotalAmount, discountAmount, totalAmount }` menggunakan aturan harga dan promo yang sama seperti pembuatan pesanan tanpa mengurangi stok/kuota. Hasil hanya pratinjau; harga dan ketersediaan dihitung ulang saat pesanan dikirim. Dibatasi 60 permintaan/menit per meja dan IP.
 - `GET /public/orders/:code` (S1-08) wajib header `X-Table-Token` → `PublicOrderDto`. Hanya pesanan yang dibuat dari meja token tersebut; kode milik meja lain/tidak dikenal → 404 `NOT_FOUND`; token tidak valid → 400 `INVALID_TABLE_TOKEN`.
 
 Catatan implementasi (S3-11, S3-12, S3-17; `fc6dbba`):

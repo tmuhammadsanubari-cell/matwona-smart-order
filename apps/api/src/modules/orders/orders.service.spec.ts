@@ -100,6 +100,10 @@ function setup() {
       findMany: vi.fn().mockResolvedValue([]),
     },
     order: { findUnique: vi.fn().mockResolvedValue(null) },
+    menuItem: { findMany: vi.fn().mockResolvedValue([
+      { id: TUNA, name: 'Tuna Sambal Matah', price: 45000, stock: 10, isAvailable: true, isArchived: false },
+    ]) },
+    promo: { findMany: vi.fn().mockResolvedValue([]) },
     $transaction: vi.fn(async (fn: (t: typeof tx) => unknown) => fn(tx)),
   };
   const tables = { resolveToken: vi.fn().mockResolvedValue({ table: TABLE, outlet: OUTLET }) };
@@ -299,14 +303,15 @@ describe('OrdersService.preview (FR-004, FR-020)', () => {
     const res = await service.preview(
       { items: [{ menuItemId: TUNA, quantity: 2, fromRecommendation: false }] },
       'token',
+      CTX.ip,
       new Date('2026-12-09T10:00:00Z'),
     );
 
     expect(res.subtotalAmount).toBe(90000);
     expect(res.discountAmount).toBe(9000);
     expect(res.totalAmount).toBe(81000);
-    expect(res.lines[0]).toMatchObject({ promoId: 'promo-1', promoTitle: 'Diskon 10% Tuna', discountedQuantity: 2 });
+    expect(res.lines?.[0]).toMatchObject({ promoId: 'promo-1', promoTitle: 'Diskon 10% Tuna', discountedQuantity: 2 });
     expect(prisma.$transaction).not.toHaveBeenCalled();
-    expect(rateLimit.hit).not.toHaveBeenCalled();
+    expect(rateLimit.hit).toHaveBeenCalledWith(`rl:preview:table:${TABLE.id}`, 60, 60);
   });
 });
