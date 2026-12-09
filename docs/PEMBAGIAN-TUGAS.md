@@ -84,7 +84,7 @@ Kolom **Terima dari** berisi hal yang harus siap sebelum task dimulai. Kolom **S
 | S3-16 | Modal absensi PIN & rekap admin: verifikasi, lalu centang | 11 | BE | QA | **Verifikasi.** Kode ada. |
 | S3-21 | Cetak otomatis tiket station saat lunas/dikonfirmasi + cetak ulang manual | 12 | BE (S3-20 agen cetak) | QA (S3-22) | Belum. Sekarang cetak masih tombol manual per kartu. |
 | S3-19 | UI nomor pager: input saat tandai lunas, tampil di kartu & status pelanggan | 12 | BE (S3-19 API) | QA | Belum |
-| S2-10 | Halaman sinkronisasi: tambah UI pemetaan kolom tersimpan | 10–11 | BE (S2-07 endpoint mapping) | QA (E2E impor CSV) | **Sebagian.** Unggah, pratinjau, log, ekspor sudah memanggil API. |
+| S2-10 | Halaman sinkronisasi: tambah UI pemetaan kolom tersimpan | 10–11 | BE (S2-07 endpoint mapping) | QA (E2E impor CSV) | **Menunggu verifikasi.** Pemetaan kolom tersimpan, pratinjau, terapkan, ekspor rentang tanggal, dan riwayat sudah tersambung ke API + test. |
 | – | ~~Badge "Lunas (QRIS)" otomatis di dashboard kasir saat `payment.updated`~~ | – | – | – | **Dibatalkan.** QRIS dimatikan untuk Matwona (diskusi mitra 24 Nov); status lunas di kasir lewat "Tandai lunas" + nomor pager (S3-19). |
 | S3-06 | Dashboard analitik: grafik Recharts, palet brand, filter tanggal & sumber | 12–13 | AI (S3-05 endpoint) | QA, PM (bahan business plan) | **Sebagian.** Filter tanggal sudah ada; grafik belum (Recharts terpasang tapi belum dipakai). |
 | S3-07 | Halaman performa rekomendasi (impression, CTR, attach rate) + rule & model (bersama AI) | 13 | AI (endpoint performa) | QA | **Sebagian.** Halaman rule & model status sudah ada. |

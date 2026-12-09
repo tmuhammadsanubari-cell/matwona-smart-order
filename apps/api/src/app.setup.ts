@@ -13,11 +13,8 @@ export function configureApp(app: INestApplication) {
   app.setGlobalPrefix('api', { exclude: ['health', 'health/ready'] });
   app.use(helmet());
   app.use(cookieParser());
-  app.enableCors({
-    origin: corsOrigin,
-    credentials: true,
-    exposedHeaders: ['Content-Disposition'],
-  });
+  // Content-Disposition diekspos agar nama file unduhan CSV/PDF dari server terbaca lintas origin.
+  app.enableCors({ origin: corsOrigin, credentials: true, exposedHeaders: ['Content-Disposition'] });
   app.useGlobalFilters(new AllExceptionsFilter());
   return app;
 }

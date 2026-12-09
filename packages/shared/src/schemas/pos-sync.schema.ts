@@ -1,5 +1,244 @@
 import { z } from 'zod';
 
+// Sumber: PRD 2.2.10 (FR-013, FR-014, S3-26) & tabel pos_column_mappings / pos_sync_logs (4.2)
+
+/** Field produk Smart Order yang bisa menjadi tujuan kolom CSV Olsera (termasuk varian S3-26). */
+export const POS_PRODUCT_FIELDS = [
+  'externalId',
+  'sku',
+  'name',
+  'categoryName',
+  'price',
+  'stock',
+  'isActive',
+  'variantGroup',
+  'variantLabel',
+  'spiceLevel',
+] as const;
+export type PosProductField = (typeof POS_PRODUCT_FIELDS)[number];
+export const POS_PRODUCT_TARGET_FIELDS = POS_PRODUCT_FIELDS;
+export type PosProductTargetField = PosProductField;
+
+/** Field yang wajib dipetakan agar satu baris CSV bisa menjadi produk. */
+export const POS_REQUIRED_PRODUCT_FIELDS = ['name', 'price'] as const satisfies readonly PosProductField[];
+
+export const POS_PRODUCT_FIELD_LABEL: Record<PosProductField, string> = {
+  externalId: 'ID Produk Olsera',
+  sku: 'SKU',
+  name: 'Nama',
+  categoryName: 'Kategori',
+  price: 'Harga',
+  stock: 'Stok',
+  isActive: 'Status Aktif',
+  variantGroup: 'Grup Varian',
+  variantLabel: 'Label Varian',
+  spiceLevel: 'Level Pedas',
+};
+
+export const POS_TRANSACTION_TARGET_FIELDS = [
+  'externalRef',
+  'occurredAt',
+  'name',
+  'sku',
+  'externalProductId',
+  'quantity',
+  'unitPrice',
+  'discountAmount',
+  'total',
+  'paymentMethod',
+] as const;
+export type PosTransactionTargetField = (typeof POS_TRANSACTION_TARGET_FIELDS)[number];
+
+export const POS_MAPPING_ENTITIES = ['PRODUCT', 'HISTORY_IMPORT'] as const;
+export type PosMappingEntity = (typeof POS_MAPPING_ENTITIES)[number];
+
+/**
+ * Pemetaan `{ "Nama Produk": "name" }`: kunci = judul kolom CSV (dicocokkan tanpa beda huruf besar/kecil),
+ * nilai = field tujuan, atau "" untuk kolom yang sengaja diabaikan.
+ */
+export const posColumnMappingSchema = z
+  .record(
+    z.string().trim().min(1, 'Nama kolom CSV wajib diisi').max(100),
+    z.union([z.enum(POS_PRODUCT_FIELDS), z.literal('')]),
+  )
+  .refine((mapping) => Object.keys(mapping).length <= 200, 'Pemetaan maksimal 200 kolom');
+export type PosColumnMapping = z.infer<typeof posColumnMappingSchema>;
+
+const allPosTargetFields = new Set<string>([...POS_PRODUCT_FIELDS, ...POS_TRANSACTION_TARGET_FIELDS, '']);
+
+/** PUT /pos-sync/mapping (mendukung PRODUCT maupun HISTORY_IMPORT, nilai "" = abaikan kolom). */
+export const savePosMappingSchema = z.object({
+  entity: z.enum(POS_MAPPING_ENTITIES).default('PRODUCT'),
+  mapping: z
+    .record(
+      z.string().trim().min(1, 'Nama kolom CSV wajib diisi').max(100),
+      z
+        .string()
+        .trim()
+        .refine((v) => allPosTargetFields.has(v), 'Target kolom sinkronisasi tidak dikenali'),
+    )
+    .refine((mapping) => Object.keys(mapping).length <= 200, 'Pemetaan maksimal 200 kolom'),
+});
+export type SavePosMappingInput = z.infer<typeof savePosMappingSchema>;
+
+export const applyPosSyncSchema = z.object({
+  logId: z.uuid('logId harus berupa UUID yang valid'),
+});
+export type ApplyPosSyncInput = z.infer<typeof applyPosSyncSchema>;
+
+const isoDateOrDateTime = z
+  .string()
+  .trim()
+  .refine(
+    (v) =>
+      /^\d{4}-\d{2}-\d{2}$/.test(v) ||
+      (!Number.isNaN(Date.parse(v)) && /^\d{4}-\d{2}-\d{2}T/.test(v)),
+    'Format tanggal harus YYYY-MM-DD atau ISO 8601',
+  );
+
+export const exportTransactionsQuerySchema = z
+  .object({
+    from: isoDateOrDateTime.optional(),
+    to: isoDateOrDateTime.optional(),
+  })
+  .refine(
+    (v) => {
+      if (!v.from || !v.to) return true;
+      const a = /^\d{4}-\d{2}-\d{2}$/.test(v.from) ? Date.parse(`${v.from}T00:00:00+07:00`) : Date.parse(v.from);
+      const b = /^\d{4}-\d{2}-\d{2}$/.test(v.to) ? Date.parse(`${v.to}T23:59:59.999+07:00`) : Date.parse(v.to);
+      return a <= b;
+    },
+    {
+      message: 'Tanggal awal harus sebelum atau sama dengan tanggal akhir',
+      path: ['to'],
+    },
+  );
+export type ExportTransactionsQuery = z.infer<typeof exportTransactionsQuerySchema>;
+
+export const posTemplateQuerySchema = z.object({
+  entity: z.enum(['product', 'transaction']).default('product'),
+});
+export type PosTemplateQuery = z.infer<typeof posTemplateQuerySchema>;
+
+/** Kolom CSV ekspor transaksi (PRD 2.2.10). */
+export const POS_EXPORT_COLUMNS = [
+  'kode_pesanan',
+  'tanggal',
+  'meja',
+  'item',
+  'sku',
+  'qty',
+  'harga',
+  'diskon',
+  'total',
+  'metode_bayar',
+  'status_bayar',
+] as const;
+
+const normalizeHeader = (header: string) => header.trim().toLowerCase().replace(/_/g, ' ');
+
+/** Kolom laporan penjualan yang menyimpan jumlah terjual (bukan stok menu). */
+export const isSoldQtyHeader = (header: string) => normalizeHeader(header) === 'sold qty';
+
+/** Laporan Olsera "Penjualan berdasarkan SKU": total penjualan per produk, bukan master produk. */
+export function isOlseraSalesReport(headers: readonly string[]): boolean {
+  const normalized = headers.map(normalizeHeader);
+  return normalized.includes('sold qty') && normalized.includes('subtotal sales amount');
+}
+
+export type PosSyncChange =
+  | { field: 'name'; from: string; to: string }
+  | { field: 'price'; from: number; to: number }
+  | { field: 'stock'; from: number | null; to: number | null }
+  | { field: 'availability'; from: boolean; to: boolean }
+  | { field: 'variantGroup'; from: string | null; to: string | null }
+  | { field: 'variantLabel'; from: string | null; to: string | null }
+  | { field: 'spiceLevel'; from: string | null; to: string | null };
+
+/** Satu baris pratinjau impor produk. */
+export interface PosSyncDiffRow {
+  name: string;
+  categoryName?: string;
+  sku?: string;
+  variantGroup?: string | null;
+  variantLabel?: string | null;
+  spiceLevel?: string | null;
+  status: 'new' | 'changed' | 'unchanged';
+  oldPrice?: number;
+  newPrice: number;
+  /** Field yang akan berubah bila diterapkan (hanya untuk status "changed"). */
+  changes?: PosSyncChange[];
+}
+
+export interface PosSyncRowError {
+  row: number;
+  reason: string;
+}
+
+export interface PosSyncMissingItem {
+  id: string;
+  name: string;
+  sku: string | null;
+  categoryName: string;
+}
+
+/** Respons POST /pos-sync/preview. */
+export interface PosSyncPreviewDto {
+  logId: string;
+  fileName?: string;
+  summary: {
+    newCount: number;
+    changedCount: number;
+    unchangedCount: number;
+    missingCount?: number;
+    errorCount: number;
+  };
+  diff: PosSyncDiffRow[];
+  /** Item aktif di Smart Order yang tidak ada di file unggahan (tidak dihapus, untuk ditinjau admin). */
+  missingItems?: PosSyncMissingItem[];
+  errors: PosSyncRowError[];
+  /** Peringatan tingkat file, mis. file ternyata laporan penjualan. */
+  warnings?: string[];
+}
+
+export type PosSyncStatus = 'PREVIEW' | 'SUCCESS' | 'PARTIAL' | 'FAILED';
+
+/** Satu entri GET /pos-sync/history (pos_sync_logs, FR-014). */
+export interface PosSyncLogDto {
+  id: string;
+  createdAt: string;
+  direction: string;
+  entity: string;
+  status: PosSyncStatus;
+  successCount: number;
+  failedCount: number;
+  fileName: string | null;
+  userName: string;
+}
+
+export interface TransactionPreviewDto {
+  fileName: string;
+  summary: {
+    totalOrders: number;
+    newOrders: number;
+    duplicateOrders: number;
+    totalLines: number;
+    totalAmount: number;
+    errorCount: number;
+  };
+  sampleOrders: Array<{
+    externalRef: string;
+    occurredAt: string;
+    paymentMethod: string;
+    itemCount: number;
+    total: number;
+    isDuplicate: boolean;
+  }>;
+  errors: PosSyncRowError[];
+}
+
+// ---------- Konsol uji baca-saja Olsera Open API (FR-023, opsional) ----------
+
 export const OLSERA_ENVIRONMENTS = ['production', 'sandbox'] as const;
 export type OlseraEnvironment = (typeof OLSERA_ENVIRONMENTS)[number];
 
@@ -260,149 +499,4 @@ export interface OlseraTestProbeResult {
   safeReadOnly: true;
   itemCount?: number | null;
   rawBody: unknown;
-}
-
-// ---------- Sinkronisasi Upload Data CSV (FR-013, FR-014, S3-26) ----------
-
-export const POS_EXPORT_COLUMNS = [
-  'kode_pesanan',
-  'tanggal',
-  'meja',
-  'item',
-  'sku',
-  'qty',
-  'harga',
-  'diskon',
-  'total',
-  'metode_bayar',
-  'status_bayar',
-] as const;
-
-export const POS_PRODUCT_TARGET_FIELDS = [
-  'externalId',
-  'sku',
-  'name',
-  'categoryName',
-  'price',
-  'stock',
-  'isActive',
-  'variantGroup',
-  'variantLabel',
-  'spiceLevel',
-] as const;
-export type PosProductTargetField = (typeof POS_PRODUCT_TARGET_FIELDS)[number];
-
-export const POS_TRANSACTION_TARGET_FIELDS = [
-  'externalRef',
-  'occurredAt',
-  'name',
-  'sku',
-  'externalProductId',
-  'quantity',
-  'unitPrice',
-  'discountAmount',
-  'total',
-  'paymentMethod',
-] as const;
-export type PosTransactionTargetField = (typeof POS_TRANSACTION_TARGET_FIELDS)[number];
-
-const allPosTargetFields = new Set<string>([...POS_PRODUCT_TARGET_FIELDS, ...POS_TRANSACTION_TARGET_FIELDS]);
-
-export const savePosMappingSchema = z.object({
-  entity: z.enum(['PRODUCT', 'HISTORY_IMPORT']).default('PRODUCT'),
-  mapping: z
-    .record(
-      z.string().trim().min(1).max(100),
-      z
-        .string()
-        .trim()
-        .refine((v) => allPosTargetFields.has(v), 'Target kolom sinkronisasi tidak dikenali'),
-    )
-    .refine((obj) => Object.keys(obj).length > 0, 'Minimal satu pemetaan kolom wajib diisi'),
-});
-export type SavePosMappingInput = z.infer<typeof savePosMappingSchema>;
-
-export const applyPosSyncSchema = z.object({
-  logId: z.uuid('logId harus berupa UUID yang valid'),
-});
-export type ApplyPosSyncInput = z.infer<typeof applyPosSyncSchema>;
-
-export const exportTransactionsQuerySchema = z
-  .object({
-    from: z.iso.date('Format tanggal awal harus YYYY-MM-DD').optional(),
-    to: z.iso.date('Format tanggal akhir harus YYYY-MM-DD').optional(),
-  })
-  .refine((v) => !v.from || !v.to || v.from <= v.to, {
-    message: 'Tanggal awal harus sebelum atau sama dengan tanggal akhir',
-    path: ['to'],
-  });
-export type ExportTransactionsQuery = z.infer<typeof exportTransactionsQuerySchema>;
-
-export const posTemplateQuerySchema = z.object({
-  entity: z.enum(['product', 'transaction']).default('product'),
-});
-export type PosTemplateQuery = z.infer<typeof posTemplateQuerySchema>;
-
-export interface PosSyncChange {
-  field: 'name' | 'price' | 'stock' | 'availability' | 'variantGroup' | 'variantLabel' | 'spiceLevel';
-  from: string | number | boolean | null;
-  to: string | number | boolean | null;
-}
-
-export interface PosSyncDiffRow {
-  name: string;
-  categoryName?: string;
-  sku?: string;
-  variantGroup?: string | null;
-  variantLabel?: string | null;
-  spiceLevel?: string | null;
-  status: 'new' | 'changed' | 'unchanged';
-  oldPrice?: number;
-  newPrice: number;
-  changes?: PosSyncChange[];
-}
-
-export interface PosSyncMissingItem {
-  id: string;
-  name: string;
-  sku: string | null;
-  categoryName: string;
-}
-
-export interface PosSyncPreviewDto {
-  logId: string;
-  fileName?: string;
-  summary: {
-    newCount: number;
-    changedCount: number;
-    unchangedCount: number;
-    missingCount: number;
-    errorCount: number;
-  };
-  diff: PosSyncDiffRow[];
-  /** Item aktif di Smart Order yang tidak ada di file unggahan (tidak dihapus, untuk ditinjau admin). */
-  missingItems: PosSyncMissingItem[];
-  errors: Array<{ row: number; reason: string }>;
-  warnings: string[];
-}
-
-export interface TransactionPreviewDto {
-  fileName: string;
-  summary: {
-    totalOrders: number;
-    newOrders: number;
-    duplicateOrders: number;
-    totalLines: number;
-    totalAmount: number;
-    errorCount: number;
-  };
-  sampleOrders: Array<{
-    externalRef: string;
-    occurredAt: string;
-    paymentMethod: string;
-    itemCount: number;
-    total: number;
-    isDuplicate: boolean;
-  }>;
-  errors: Array<{ row: number; reason: string }>;
 }
