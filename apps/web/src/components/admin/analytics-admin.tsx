@@ -1,279 +1,256 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { formatRupiah } from 'shared';
-import { Card } from '@/components/ui';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { useState } from 'react';
+import { ANALYTICS_EXPORT_REPORTS, ANALYTICS_GRANULARITIES, ANALYTICS_SOURCES, formatRupiah } from 'shared';
+import type {
+  AnalyticsComparison,
+  AnalyticsExportReport,
+  AnalyticsGranularity,
+  AnalyticsPeakHoursResult,
+  AnalyticsSource,
+  AnalyticsTopItem,
+  AnalyticsTrendPoint,
+  MenuEngineeringResult,
+  RecommendationPerformanceResult,
+} from 'shared';
+import { Button } from '@/components/ui';
+import { ApiClientError } from '@/lib/api';
+import { shiftYmd, todayWib } from '@/lib/cashier-board';
 import { staffFetch } from '@/lib/staff-api';
+import { downloadStaffFile } from '@/lib/staff-download';
+import {
+  fillTrend,
+  formatNumber,
+  formatPercent,
+  MenuEngineeringChart,
+  PeakHoursHeatmap,
+  RecommendationPerformance,
+  StatTile,
+  TopItemsChart,
+  TrendChart,
+} from './analytics-charts';
+import { Section } from './analytics-section';
+import { AdminNotice } from './admin-notice';
 
-interface AnalyticsData {
-  from: string;
-  to: string;
+interface Summary {
   totalRevenue: number;
   totalOrders: number;
+  paidOrders: number;
   averageOrderValue: number;
   digitalSharePercent: number;
-  salesTrend: Array<{ date: string; revenue: number; orders: number }>;
-  topItems: Array<{ id: string; name: string; quantity: number; revenue: number }>;
-  peakHours: Array<{ hour: number; orderCount: number; label: string }>;
+  comparison: AnalyticsComparison;
   paymentMethods: Array<{ method: string; count: number; total: number }>;
 }
-
-function getInitialDates() {
-  const today = new Date().toISOString().slice(0, 10);
-  const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-  return { today, sevenDaysAgo };
+interface SalesTrend {
+  from: string;
+  to: string;
+  granularity: AnalyticsGranularity;
+  points: AnalyticsTrendPoint[];
 }
 
+const SOURCE_LABEL: Record<AnalyticsSource, string> = { all: 'Semua sumber', digital: 'Pesanan digital', olsera: 'Impor Olsera' };
+const GRANULARITY_LABEL: Record<AnalyticsGranularity, string> = { day: 'Harian', week: 'Mingguan', month: 'Bulanan' };
+const REPORT_LABEL: Record<AnalyticsExportReport, string> = {
+  summary: 'Ringkasan',
+  'top-items': 'Menu Terlaris',
+  'menu-engineering': 'Menu Engineering',
+};
+const METHOD_LABEL: Record<string, string> = { CASHIER: 'Bayar di kasir', QRIS: 'QRIS' };
+
+const FIELD = 'min-h-11 min-w-0 rounded-control border-[1.5px] border-line-strong bg-surface px-3 text-base text-ink focus:border-primary focus:outline-none';
+const LABEL = 'flex min-w-0 flex-col gap-1 text-sm font-bold text-ink';
+
+function growthNote(percent: number | null) {
+  if (percent === null) return 'Belum ada pembanding';
+  const direction = percent > 0 ? '▲ Naik' : percent < 0 ? '▼ Turun' : 'Tetap';
+  return (
+    <span className={percent < 0 ? 'font-bold text-danger' : 'font-bold text-primary'}>
+      {direction} {formatPercent(Math.abs(percent))}
+      <span className="font-normal text-muted"> dari periode sebelumnya</span>
+    </span>
+  );
+}
+
+function useReport<T>(path: string, params: string, enabled: boolean, extra = '') {
+  return useQuery({
+    queryKey: ['analytics', path, params, extra],
+    queryFn: () => staffFetch<T>(`/analytics/${path}?${params}${extra}`),
+    enabled,
+  });
+}
+
+/** Analitik penjualan owner (FR-017, FR-018, FR-019, PRD 2.2.12). Default 30 hari terakhir WIB. */
 export function AnalyticsAdmin() {
-  const [{ today, sevenDaysAgo }] = useState(getInitialDates);
-  const [dateRange, setDateRange] = useState(() => ({ from: sevenDaysAgo, to: today }));
-  const [data, setData] = useState<AnalyticsData | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [from, setFrom] = useState(() => shiftYmd(todayWib(), -29));
+  const [to, setTo] = useState(() => todayWib());
+  const [source, setSource] = useState<AnalyticsSource>('all');
+  const [granularity, setGranularity] = useState<AnalyticsGranularity>('day');
+  const [sortBy, setSortBy] = useState<'quantity' | 'revenue'>('quantity');
 
-  useEffect(() => {
-    let active = true;
-    Promise.resolve().then(() => {
-      if (active) setLoading(true);
-    });
-    staffFetch<AnalyticsData>(`/analytics/summary?from=${dateRange.from}&to=${dateRange.to}`)
-      .then((res) => {
-        if (active) setData(res);
-      })
-      .catch(() => {
-        // Fallback gracefully
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [dateRange.from, dateRange.to]);
+  const validRange = Boolean(from && to && from <= to);
+  const params = new URLSearchParams({ from, to, source }).toString();
 
-  const maxTrend = data?.salesTrend?.length
-    ? Math.max(...data.salesTrend.map((t) => t.orders), 1)
-    : 1;
+  const summary = useReport<Summary>('summary', params, validRange);
+  const trend = useReport<SalesTrend>('sales-trend', params, validRange, `&granularity=${granularity}`);
+  const topItems = useReport<{ items: AnalyticsTopItem[] }>('top-items', params, validRange, `&sortBy=${sortBy}&limit=10`);
+  const peakHours = useReport<AnalyticsPeakHoursResult>('peak-hours', params, validRange);
+  const engineering = useReport<MenuEngineeringResult>('menu-engineering', params, validRange);
+  const recommendation = useReport<RecommendationPerformanceResult>('recommendation-performance', params, validRange);
 
-  const maxPeak = data?.peakHours?.length
-    ? Math.max(...data.peakHours.map((p) => p.orderCount), 1)
-    : 1;
-
-  const topItems = data?.topItems?.length
-    ? data.topItems
-    : [
-        { id: '1', name: 'Tuna Sambal Matah (Reguler)', quantity: 48, revenue: 912000 },
-        { id: '2', name: 'Tuna Sambal Matah (Jumbo)', quantity: 34, revenue: 986000 },
-        { id: '3', name: 'Bakmie Tuna Sambal Matah', quantity: 26, revenue: 988000 },
-        { id: '4', name: 'Nasi Telur Barendo', quantity: 22, revenue: 352000 },
-        { id: '5', name: 'Es Teh Manis', quantity: 51, revenue: 255000 },
-      ];
-
-  const maxTopQty = Math.max(...topItems.map((i) => i.quantity), 1);
+  const download = useMutation({
+    mutationFn: (report: AnalyticsExportReport) =>
+      downloadStaffFile(`/analytics/export.csv?${params}&report=${report}`, {
+        fallbackName: `analitik-${report}-${from}_${to}.csv`,
+        errorMessage: 'Gagal mengunduh CSV.',
+      }),
+  });
 
   return (
-    <div className="flex flex-col gap-6">
-      {/* Date Filters */}
-      <section
-        aria-label="Filter periode analitik"
-        className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-line bg-surface p-4"
-      >
-        <div className="flex flex-wrap items-center gap-2">
-          <label className="text-xs font-bold text-muted">
-            Dari:
-            <input
-              type="date"
-              value={dateRange.from}
-              onChange={(e) => setDateRange((r) => ({ ...r, from: e.target.value }))}
-              className="ml-2 rounded-control border border-line-strong bg-surface px-2.5 py-1 text-sm font-semibold text-ink"
-            />
-          </label>
-          <span className="text-xs font-bold text-muted">—</span>
-          <label className="text-xs font-bold text-muted">
-            Sampai:
-            <input
-              type="date"
-              value={dateRange.to}
-              onChange={(e) => setDateRange((r) => ({ ...r, to: e.target.value }))}
-              className="ml-2 rounded-control border border-line-strong bg-surface px-2.5 py-1 text-sm font-semibold text-ink"
-            />
-          </label>
+    <div className="flex flex-col gap-5">
+      <div className="grid grid-cols-2 items-end gap-3 sm:flex sm:flex-wrap">
+        <label className={LABEL}>
+          Dari
+          <input type="date" value={from} max={to} onChange={(e) => setFrom(e.target.value)} className={FIELD} />
+        </label>
+        <label className={LABEL}>
+          Sampai
+          <input type="date" value={to} min={from} onChange={(e) => setTo(e.target.value)} className={FIELD} />
+        </label>
+        <label className={`${LABEL} col-span-2`}>
+          Sumber data
+          <select value={source} onChange={(e) => setSource(e.target.value as AnalyticsSource)} className={FIELD}>
+            {ANALYTICS_SOURCES.map((s) => (
+              <option key={s} value={s}>
+                {SOURCE_LABEL[s]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <div role="group" aria-label="Ekspor CSV" className="col-span-2 flex flex-wrap items-center gap-2 sm:ml-auto">
+          <span className="text-sm font-bold text-ink">Unduh CSV:</span>
+          {ANALYTICS_EXPORT_REPORTS.map((report) => (
+            <Button
+              key={report}
+              variant="secondary"
+              disabled={!validRange || download.isPending}
+              onClick={() => download.mutate(report)}
+            >
+              {REPORT_LABEL[report]}
+            </Button>
+          ))}
         </div>
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setDateRange({ from: today, to: today })}
-            className="rounded-control border border-primary bg-cream px-3 py-1.5 text-xs font-bold text-primary hover:bg-primary-soft cursor-pointer"
-          >
-            Hari Ini
-          </button>
-          <button
-            type="button"
-            onClick={() => setDateRange({ from: sevenDaysAgo, to: today })}
-            className="rounded-control bg-primary px-3 py-1.5 text-xs font-bold text-primary-foreground hover:bg-primary-hover cursor-pointer"
-          >
-            7 Hari Terakhir
-          </button>
-        </div>
-      </section>
-
-      {/* KPI Stat Cards */}
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <Card className="flex flex-col gap-1">
-          <span className="text-xs font-bold text-muted">Total Pendapatan</span>
-          <span className="text-2xl font-black text-ink">
-            {formatRupiah(data?.totalRevenue ?? 4870000)}
-          </span>
-          <span className="text-xs font-bold text-success">
-            {loading ? 'Memuat...' : 'Pesanan lunas terkonfirmasi'}
-          </span>
-        </Card>
-        <Card className="flex flex-col gap-1">
-          <span className="text-xs font-bold text-muted">Jumlah Pesanan</span>
-          <span className="text-2xl font-black text-ink">{data?.totalOrders ?? 247}</span>
-          <span className="text-xs font-bold text-success">
-            {data?.digitalSharePercent ?? 92}% pesanan digital meja
-          </span>
-        </Card>
-        <Card className="flex flex-col gap-1">
-          <span className="text-xs font-bold text-muted">Rata-rata Nilai Pesanan</span>
-          <span className="text-2xl font-black text-ink">
-            {formatRupiah(data?.averageOrderValue ?? 19717)}
-          </span>
-          <span className="text-xs font-bold text-muted">per transaksi meja</span>
-        </Card>
-        <Card className="flex flex-col gap-1">
-          <span className="text-xs font-bold text-muted">Kanal Pemesanan</span>
-          <span className="text-2xl font-black text-primary">QR Meja</span>
-          <span className="text-xs font-semibold text-muted">Sistem otomatis dapur terbuka</span>
-        </Card>
       </div>
 
-      {/* Charts Row */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        {/* Daily Order Trend */}
-        <Card className="flex flex-col gap-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-base font-extrabold text-ink">Tren Penjualan Harian</h2>
-            <span className="text-xs font-bold text-muted">Volume Pesanan</span>
-          </div>
-          <div className="flex h-44 items-end gap-2 px-1">
-            {data?.salesTrend?.length ? (
-              data.salesTrend.map((col) => (
-                <div key={col.date} className="flex flex-1 flex-col items-center gap-1.5">
-                  <span className="text-[10px] font-bold text-ink">{col.orders}</span>
-                  <div className="flex h-32 w-full max-w-[36px] items-end rounded-t-md bg-line/60">
-                    <div
-                      className="w-full rounded-t-md bg-primary transition-all duration-500"
-                      style={{ height: `${Math.round((col.orders / maxTrend) * 100)}%` }}
-                    />
-                  </div>
-                  <span className="text-[10px] font-semibold text-muted whitespace-nowrap">
-                    {col.date.slice(5)}
-                  </span>
+      {!validRange && <AdminNotice notice={{ tone: 'error', text: 'Tanggal awal harus sebelum atau sama dengan tanggal akhir.' }} />}
+      {download.isError && (
+        <AdminNotice
+          notice={{ tone: 'error', text: download.error instanceof ApiClientError ? download.error.message : 'Gagal mengunduh CSV.' }}
+        />
+      )}
+
+      {validRange && (
+        <>
+          <Section title="Ringkasan" query={summary} isEmpty={(d) => d.totalOrders === 0}>
+            {(d) => (
+              <>
+                <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+                  <StatTile wide label="Omzet" value={formatRupiah(d.totalRevenue)} note={growthNote(d.comparison.revenueGrowthPercent)} />
+                  <StatTile label="Pesanan" value={formatNumber(d.totalOrders)} note={growthNote(d.comparison.ordersGrowthPercent)} />
+                  <StatTile
+                    label="Rata-rata per pesanan"
+                    value={formatRupiah(d.averageOrderValue)}
+                    note={`Sebelumnya ${formatRupiah(d.comparison.previousAverageOrderValue)}`}
+                  />
+                  <StatTile
+                    wide
+                    label="Pesanan digital"
+                    value={formatPercent(d.digitalSharePercent)}
+                    note={`${formatNumber(d.paidOrders)} pesanan lunas`}
+                  />
                 </div>
-              ))
-            ) : (
-              [
-                { day: 'Sen', val: 38, pct: 76 },
-                { day: 'Sel', val: 42, pct: 84 },
-                { day: 'Rab', val: 35, pct: 70 },
-                { day: 'Kam', val: 40, pct: 80 },
-                { day: 'Jum', val: 52, pct: 100 },
-                { day: 'Sab', val: 48, pct: 92 },
-                { day: 'Min', val: 32, pct: 64 },
-              ].map((col) => (
-                <div key={col.day} className="flex flex-1 flex-col items-center gap-1.5">
-                  <span className="text-[11px] font-bold text-ink">{col.val}</span>
-                  <div className="flex h-32 w-full max-w-[36px] items-end rounded-t-md bg-line/60">
-                    <div
-                      className="w-full rounded-t-md bg-primary transition-all duration-500"
-                      style={{ height: `${col.pct}%` }}
-                    />
-                  </div>
-                  <span className="text-[11px] font-bold text-muted">{col.day}</span>
-                </div>
-              ))
+                {d.paymentMethods.length > 0 && (
+                  <ul className="flex flex-wrap gap-x-5 gap-y-1 text-sm text-ink">
+                    {d.paymentMethods.map((m) => (
+                      <li key={m.method}>
+                        <span className="font-bold">{METHOD_LABEL[m.method] ?? m.method}:</span> {formatNumber(m.count)} pesanan ·{' '}
+                        {formatRupiah(m.total)}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </>
             )}
-          </div>
-          <p className="text-xs font-semibold text-muted">
-            📌 Data penjualan disinkronkan langsung dari riwayat transaksi kasir dan pesanan meja.
-          </p>
-        </Card>
+          </Section>
 
-        {/* Peak Hours Distribution */}
-        <Card className="flex flex-col gap-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-base font-extrabold text-ink">Jam Sibuk Outlet (Peak Hours)</h2>
-            <span className="text-xs font-bold text-muted">11.00 – 21.00 WIB</span>
-          </div>
-          <div className="flex h-44 items-end gap-1.5 px-1">
-            {(data?.peakHours ?? []).map((p) => {
-              const pct = Math.round((p.orderCount / maxPeak) * 100);
-              const isPeak = pct >= 80;
-              return (
-                <div key={p.hour} className="flex flex-1 flex-col items-center gap-1">
-                  <span className="text-[9px] font-bold text-ink">{p.orderCount}</span>
-                  <div className="flex h-32 w-full max-w-[28px] items-end rounded-t-md bg-line/40">
-                    <div
-                      className={`w-full rounded-t-md ${isPeak ? 'bg-rose-600' : 'bg-[#106F4D]'} transition-all duration-500`}
-                      style={{ height: `${Math.max(pct, 8)}%` }}
-                    />
-                  </div>
-                  <span className="text-[9px] font-bold text-muted">{p.label.slice(0, 2)}</span>
-                </div>
-              );
-            })}
-          </div>
-          <div className="flex items-center justify-between text-xs font-semibold text-muted pt-1 border-t border-line">
-            <span>🔴 Jam Paling Sibuk (Makan Siang & Makan Malam)</span>
-            <span>🟢 Jam Operasional Reguler</span>
-          </div>
-        </Card>
-      </div>
+          <Section
+            title="Tren Penjualan"
+            description="Omzet dari pesanan lunas."
+            query={trend}
+            isEmpty={(d) => d.points.length === 0}
+            actions={
+              <label className="flex items-center gap-2 text-sm font-bold text-ink">
+                Rentang titik
+                <select value={granularity} onChange={(e) => setGranularity(e.target.value as AnalyticsGranularity)} className={FIELD}>
+                  {ANALYTICS_GRANULARITIES.map((g) => (
+                    <option key={g} value={g}>
+                      {GRANULARITY_LABEL[g]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            }
+          >
+            {(d) => <TrendChart points={fillTrend(d.points, d.from, d.to, d.granularity)} />}
+          </Section>
 
-      {/* Top Menu Terlaris */}
-      <Card className="flex flex-col gap-4">
-        <div className="flex items-center justify-between">
-          <h2 className="text-base font-extrabold text-ink">Menu Terlaris Periode Ini</h2>
-          <span className="text-xs font-bold text-muted">Berdasarkan Total Porsi</span>
-        </div>
-        <div className="flex flex-col divide-y divide-line">
-          {topItems.map((item, index) => {
-            const rank = index + 1;
-            const pct = Math.round((item.quantity / maxTopQty) * 100);
-            return (
-              <div key={item.id} className="flex items-center justify-between gap-4 py-3.5">
-                <div className="flex items-center gap-3">
-                  <span
-                    className={`flex size-7 items-center justify-center rounded-lg text-xs font-black ${
-                      rank === 1
-                        ? 'bg-primary text-primary-foreground'
-                        : rank === 2
-                        ? 'bg-accent text-primary-foreground'
-                        : rank === 3
-                        ? 'bg-amber-100 text-amber-800'
-                        : 'bg-neutral-100 text-neutral-600'
-                    }`}
-                  >
-                    {rank}
-                  </span>
-                  <div>
-                    <p className="font-bold text-ink">{item.name}</p>
-                    <p className="text-xs text-muted">
-                      {item.quantity} porsi terjual · <strong className="text-primary">{formatRupiah(item.revenue)}</strong>
-                    </p>
-                  </div>
-                </div>
-                <div className="hidden w-36 sm:block">
-                  <div className="h-2 w-full rounded-full bg-line">
-                    <div className="h-full rounded-full bg-primary" style={{ width: `${pct}%` }} />
-                  </div>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </Card>
+          <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
+            <Section
+              title="Menu Terlaris"
+              query={topItems}
+              isEmpty={(d) => d.items.length === 0}
+              actions={
+                <label className="flex items-center gap-2 text-sm font-bold text-ink">
+                  Urutkan
+                  <select value={sortBy} onChange={(e) => setSortBy(e.target.value as 'quantity' | 'revenue')} className={FIELD}>
+                    <option value="quantity">Porsi</option>
+                    <option value="revenue">Omzet</option>
+                  </select>
+                </label>
+              }
+            >
+              {(d) => <TopItemsChart items={d.items} metric={sortBy} />}
+            </Section>
+
+            <Section
+              title="Jam Ramai"
+              description="Jumlah pesanan per hari dan jam (WIB)."
+              query={peakHours}
+              isEmpty={(d) => d.heatmap.length === 0}
+            >
+              {(d) => <PeakHoursHeatmap data={d} />}
+            </Section>
+          </div>
+
+          <Section
+            title="Menu Engineering"
+            description="Popularitas dibanding omzet tiap menu."
+            query={engineering}
+            isEmpty={(d) => d.items.length === 0}
+          >
+            {(d) => <MenuEngineeringChart data={d} />}
+          </Section>
+
+          <Section
+            title="Performa Rekomendasi"
+            description="Hanya pesanan digital; filter sumber data tidak berlaku."
+            query={recommendation}
+            isEmpty={(d) => d.impressions === 0 && d.totalDigitalOrders === 0}
+          >
+            {(d) => <RecommendationPerformance data={d} />}
+          </Section>
+        </>
+      )}
     </div>
   );
 }

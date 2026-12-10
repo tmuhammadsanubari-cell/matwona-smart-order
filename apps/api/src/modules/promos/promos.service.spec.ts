@@ -209,4 +209,14 @@ describe('PromosService & createPromoSchema (FR-020, fix QA #102)', () => {
     prisma.outlet.findUnique.mockResolvedValueOnce(null);
     await expect(service.listPublicActiveBySlug('unknown')).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND });
   });
+
+  it('daftar admin menyertakan menu terkait untuk form ubah promo', async () => {
+    const { prisma, service } = setup();
+    prisma.promo.findMany.mockResolvedValueOnce([
+      { id: 'p1', title: 'Jumat Tuna', _count: { items: 2 }, items: [{ menuItemId: ITEM_1 }, { menuItemId: ITEM_2 }] },
+    ]);
+
+    const [promo] = await service.list('out-1');
+    expect(promo).toMatchObject({ itemCount: 2, menuItemIds: [ITEM_1, ITEM_2] });
+  });
 });

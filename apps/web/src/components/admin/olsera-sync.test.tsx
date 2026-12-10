@@ -17,6 +17,14 @@ const fetchMock = vi.mocked(staffFetch);
 const ADMIN = { id: 'u1', outletId: 'o1', name: 'Owner', email: 'admin@matwona.local', role: 'ADMIN' };
 const SAVED_MAPPING = { 'kode produk': 'externalId', 'nama produk': 'name', 'harga jual': 'price', kategori: 'categoryName' };
 const CSV = 'Kode Produk,Nama Produk,Kategori,Harga Jual,Catatan\nOLS-1,Tuna Sambal Matah,Olahan Tuna,"Rp 45.000",pedas\n';
+const TRANSACTION_PREVIEW = {
+  fileName: 'transaksi.csv',
+  summary: { totalOrders: 3, newOrders: 2, duplicateOrders: 1, totalLines: 5, totalAmount: 150000, errorCount: 1 },
+  sampleOrders: [
+    { externalRef: 'INV-001', occurredAt: '2026-11-20T05:00:00.000Z', paymentMethod: 'CASHIER', itemCount: 2, total: 90000, isDuplicate: false },
+  ],
+  errors: [{ row: 7, reason: 'Tanggal tidak dikenali' }],
+};
 const PREVIEW: PosSyncPreviewDto = {
   logId: 'log-1',
   fileName: 'produk.csv',
@@ -273,5 +281,54 @@ describe('Admin sinkronisasi Olsera (FR-013, FR-014, S2-10)', () => {
     renderPage();
     fireEvent.click(await screen.findByRole('tab', { name: 'Riwayat Sinkron' }));
     expect(await screen.findByText('Belum ada riwayat sinkronisasi')).toBeTruthy();
+  });
+});
+
+describe('Template, menu tidak ada di file, dan impor transaksi (FR-013, FR-014)', () => {
+  it('template produk & transaksi diunduh dari server', async () => {
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Unduh Template Produk' }));
+    await waitFor(() =>
+      expect(downloadStaffFile).toHaveBeenCalledWith('/pos-sync/template?entity=product', expect.anything()),
+    );
+    fireEvent.click(screen.getByRole('tab', { name: 'Impor Transaksi' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Unduh Template Transaksi' }));
+    await waitFor(() =>
+      expect(downloadStaffFile).toHaveBeenCalledWith('/pos-sync/template?entity=transaction', expect.anything()),
+    );
+  });
+
+  it('menu aktif yang tidak ada di file ditampilkan untuk ditinjau', async () => {
+    handler = (path) =>
+      path === '/pos-sync/preview'
+        ? { ...PREVIEW, missingItems: [{ id: 'm9', name: 'Tuna Dabu-Dabu', sku: 'TN-DB', categoryName: 'Olahan Tuna' }] }
+        : undefined;
+    renderPage();
+    await uploadCsv();
+    fireEvent.click(await screen.findByRole('button', { name: 'Lihat Pratinjau' }));
+
+    expect(await screen.findByRole('heading', { name: 'Menu Tidak Ada di File (Untuk Ditinjau)' })).toBeTruthy();
+    expect(screen.getByText('Tuna Dabu-Dabu')).toBeTruthy();
+  });
+
+  it('riwayat transaksi dipratinjau dulu, baru diimpor setelah dikonfirmasi', async () => {
+    handler = (path) => {
+      if (path === '/pos-sync/transactions/preview') return TRANSACTION_PREVIEW;
+      if (path === '/pos-sync/transactions/import') return { importedCount: 2, skippedCount: 1, errors: [] };
+      return undefined;
+    };
+    renderPage();
+    fireEvent.click(await screen.findByRole('tab', { name: 'Impor Transaksi' }));
+    const file = new File(['x'], 'transaksi.csv', { type: 'text/csv' });
+    fireEvent.change(screen.getByLabelText('File riwayat transaksi (.csv)'), { target: { files: [file] } });
+
+    const section = await screen.findByRole('region', { name: 'Pratinjau transaksi' });
+    expect(within(section).getByText('INV-001')).toBeTruthy();
+    expect(within(section).getByText('Tanggal tidak dikenali')).toBeTruthy();
+    expect(call('/pos-sync/transactions/import')).toBeUndefined();
+
+    fireEvent.click(within(section).getByRole('button', { name: 'Impor 2 Transaksi' }));
+    expect(await screen.findByText('2 transaksi diimpor, 1 dilewati karena sudah ada.')).toBeTruthy();
+    expect((call('/pos-sync/transactions/import', 'POST')![1]!.body as FormData).get('file')).toBeInstanceOf(File);
   });
 });

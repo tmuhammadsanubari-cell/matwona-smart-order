@@ -21,12 +21,14 @@ import { ApiClientError } from '@/lib/api';
 import { todayWib } from '@/lib/cashier-board';
 import { buildMappingRows, mergeMapping, readCsvHeaders, validateMappingRows, type MappingRow } from '@/lib/pos-sync-mapping';
 import { downloadStaffFile } from '@/lib/staff-download';
+import { TemplateButton, TransactionImportPanel } from './olsera-transaction-import';
 import { usePosSyncMutations, useProductMapping, useRefreshSyncHistory, useSyncHistory } from './use-pos-sync';
 
-export type SyncTab = 'import' | 'export' | 'history';
+export type SyncTab = 'import' | 'transactions' | 'export' | 'history';
 
 const TABS: Array<{ id: SyncTab; label: string }> = [
   { id: 'import', label: 'Impor Produk' },
+  { id: 'transactions', label: 'Impor Transaksi' },
   { id: 'export', label: 'Ekspor Transaksi' },
   { id: 'history', label: 'Riwayat Sinkron' },
 ];
@@ -45,7 +47,7 @@ export function OlseraSyncView() {
       {/* Judul halaman sudah ditampilkan AdminShell. */}
       <div className="flex flex-col items-start gap-2">
         <Badge tone="success">Mode: Impor CSV</Badge>
-        <p className="text-xs font-semibold text-muted">Integrasi API Olsera menyusul saat akses kredensial tersedia.</p>
+        <p className="text-xs font-semibold text-muted">Sinkronisasi memakai file CSV dari backoffice Olsera.</p>
       </div>
 
       <Card padding="none" className="overflow-hidden">
@@ -71,6 +73,7 @@ export function OlseraSyncView() {
 
         <div role="tabpanel" id={`${baseId}-panel-${tab}`} aria-labelledby={`${baseId}-tab-${tab}`} className="p-4 sm:p-6">
           {tab === 'import' && <ImportPanel />}
+          {tab === 'transactions' && <TransactionImportPanel />}
           {tab === 'export' && <ExportPanel />}
           {tab === 'history' && <HistoryPanel />}
         </div>
@@ -198,6 +201,7 @@ function ImportPanel() {
 
       <section className="flex flex-col gap-3" aria-labelledby="sync-step-upload">
         <SectionLabel id="sync-step-upload">1 · Unggah File</SectionLabel>
+        <TemplateButton entity="product" label="Unduh Template Produk" />
         <label className="flex min-h-36 cursor-pointer flex-col items-center justify-center gap-2 rounded-card border-2 border-dashed border-line-strong bg-primary-soft p-5 text-center transition focus-within:border-primary hover:border-primary">
           <input
             key={inputKey}
@@ -398,6 +402,28 @@ function PreviewSection({
             </tbody>
           </table>
         </div>
+      )}
+
+      {result.missingItems && result.missingItems.length > 0 && (
+        <section aria-labelledby="sync-missing" className="flex flex-col gap-2 rounded-control border border-line p-4">
+          <h3 id="sync-missing" className="text-sm font-extrabold text-ink">
+            Menu Tidak Ada di File (Untuk Ditinjau)
+          </h3>
+          <p className="text-xs text-muted">
+            {result.missingItems.length} menu aktif tidak ada di file ini. Menu tidak dihapus atau diubah; periksa di halaman Menu.
+          </p>
+          <ul className="max-h-48 divide-y divide-line overflow-y-auto text-sm">
+            {result.missingItems.map((item) => (
+              <li key={item.id} className="flex flex-wrap justify-between gap-x-3 py-1.5">
+                <span className="font-bold text-ink">{item.name}</span>
+                <span className="text-xs text-muted">
+                  {item.categoryName}
+                  {item.sku ? ` · ${item.sku}` : ''}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
 
       {importable === 0 && <Alert>Tidak ada baris yang bisa diimpor. Periksa pemetaan kolom atau isi file.</Alert>}
