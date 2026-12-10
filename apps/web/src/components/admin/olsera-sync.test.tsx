@@ -328,7 +328,7 @@ describe('Template, menu tidak ada di file, dan impor transaksi (FR-013, FR-014)
     expect(call('/pos-sync/transactions/import')).toBeUndefined();
 
     fireEvent.click(within(section).getByRole('button', { name: 'Impor 2 Transaksi' }));
-    expect(await screen.findByText('2 transaksi diimpor, 1 dilewati.')).toBeTruthy();
+    expect(await screen.findByText('2 transaksi diimpor, 1 dilewati karena sudah ada.')).toBeTruthy();
     expect((call('/pos-sync/transactions/import', 'POST')![1]!.body as FormData).get('file')).toBeInstanceOf(File);
   });
 });

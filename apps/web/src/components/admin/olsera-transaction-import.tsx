@@ -143,7 +143,7 @@ export function TransactionImportPanel() {
           <AdminNotice
             notice={{
               tone: 'success',
-              text: `${importing.data.importedCount} transaksi diimpor, ${importing.data.skippedCount} dilewati.`,
+              text: `${importing.data.importedCount} transaksi diimpor, ${importing.data.skippedCount} dilewati karena sudah ada.`,
             }}
           />
           <RowErrors errors={importing.data.errors} />
