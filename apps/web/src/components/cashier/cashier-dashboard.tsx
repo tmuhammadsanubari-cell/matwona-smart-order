@@ -302,6 +302,44 @@ export function CashierDashboard() {
         </p>
       )}
 
+      {/* Di bawah lg banner ikut alur halaman: kalau melayang, ia menimpa tombol di kartu pesanan. */}
+      {(serverReminder || ((isReminderHour || lowStockCount > 0) && dismissedStockSlot !== stockSlot)) && (
+        <div className="mx-4 mt-3 flex items-center gap-3 rounded-card border border-warning/40 bg-warning-soft px-4 py-3 text-xs text-warning sm:mx-6 lg:fixed lg:bottom-4 lg:left-4 lg:z-40 lg:m-0 lg:max-w-md lg:shadow-toast">
+          <div className="min-w-0 flex-1">
+            <p className="font-extrabold">
+              {isReminderHour
+                ? `Pengingat Cek Stok (${String(wibHour).padStart(2, '0')}:00 WIB)`
+                : serverReminder
+                  ? 'Pengingat Cek Stok'
+                  : `Stok Menipis (${lowStockCount} menu)`}
+            </p>
+            <p className="mt-0.5 text-ink">
+              {serverReminder
+                ? serverReminder.message
+                : lowStockCount === 0
+                ? 'Jadwal pengecekan stok harian aktif. Verifikasi ketersediaan menu.'
+                : isReminderHour
+                  ? `${lowStockCount} menu stok menipis atau habis. Pastikan status menu sesuai dapur.`
+                  : 'Ada menu yang menipis atau habis. Pastikan status menu sesuai dapur.'}
+            </p>
+          </div>
+          <Button type="button" variant="primary" onClick={() => setStockSheetOpen(true)}>
+            Cek
+          </Button>
+          <button
+            type="button"
+            onClick={() => {
+              setServerReminder(null);
+              setDismissedStockSlot(stockSlot);
+            }}
+            className="inline-flex size-11 shrink-0 items-center justify-center font-bold text-muted hover:text-ink"
+            aria-label="Tutup pengingat stok"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
       {/* HP/tablet kecil: satu kolom per tab. Layar lebar: empat kolom. */}
       <nav aria-label="Kolom pesanan" className="flex gap-2 overflow-x-auto px-4 pt-3 lg:hidden">
         {COLUMNS.map((column) => (
@@ -380,42 +418,6 @@ export function CashierDashboard() {
           order={printingOrder}
           onClose={() => setPrintingOrder(null)}
         />
-      )}
-      {(serverReminder || ((isReminderHour || lowStockCount > 0) && dismissedStockSlot !== stockSlot)) && (
-        <div className="fixed bottom-4 left-4 z-40 flex max-w-md items-center gap-3 rounded-card border border-warning/40 bg-warning-soft px-4 py-3 text-xs text-warning shadow-toast max-sm:right-4">
-          <div className="min-w-0 flex-1">
-            <p className="font-extrabold">
-              {isReminderHour
-                ? `Pengingat Cek Stok (${String(wibHour).padStart(2, '0')}:00 WIB)`
-                : serverReminder
-                  ? 'Pengingat Cek Stok'
-                  : `Stok Menipis (${lowStockCount} menu)`}
-            </p>
-            <p className="mt-0.5 text-ink">
-              {serverReminder
-                ? serverReminder.message
-                : lowStockCount === 0
-                ? 'Jadwal pengecekan stok harian aktif. Verifikasi ketersediaan menu.'
-                : isReminderHour
-                  ? `${lowStockCount} menu stok menipis atau habis. Pastikan status menu sesuai dapur.`
-                  : 'Ada menu yang menipis atau habis. Pastikan status menu sesuai dapur.'}
-            </p>
-          </div>
-          <Button type="button" variant="primary" onClick={() => setStockSheetOpen(true)}>
-            Cek
-          </Button>
-          <button
-            type="button"
-            onClick={() => {
-              setServerReminder(null);
-              setDismissedStockSlot(stockSlot);
-            }}
-            className="inline-flex size-11 shrink-0 items-center justify-center font-bold text-muted hover:text-ink"
-            aria-label="Tutup pengingat stok"
-          >
-            ✕
-          </button>
-        </div>
       )}
       {stockSheetOpen && (
         <StockCheckSheet open={stockSheetOpen} onClose={() => setStockSheetOpen(false)} />
