@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { DEFAULT_PRINTER_STATIONS } from 'shared';
+import { DEFAULT_PRINTER_STATIONS, outletSettingsUpdateSchema } from 'shared';
 import type {
   OutletSettingsDto,
   OutletSettingsUpdateInput,
@@ -13,7 +13,8 @@ import type {
 } from 'shared';
 import { ApiClientError } from '@/lib/api';
 import { staffFetch } from '@/lib/staff-api';
-import { Badge, Button, Card, Input, Switch, toast } from '@/components/ui';
+import { Badge, Button, Card, Input, Switch } from '@/components/ui';
+import { AdminNotice, type Notice } from './admin-notice';
 
 interface NotificationTestResult {
   telegram: { configured: boolean; sent: boolean; message: string };
@@ -21,6 +22,18 @@ interface NotificationTestResult {
 }
 
 const REMINDER_HOUR_CHOICES = [9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21];
+/** Batas `stockReminderHours` di `outletSettingsUpdateSchema`. */
+const MAX_REMINDER_HOURS = 12;
+
+/** Kunci render tetap per baris; `id` stasiun bisa diketik ulang sehingga tidak bisa dipakai sebagai key. */
+type StationRow = PrinterStationConfig & { key: string };
+let stationKey = 0;
+const toRows = (stations: PrinterStationConfig[]): StationRow[] =>
+  (stations.length > 0 ? stations : DEFAULT_PRINTER_STATIONS).map((s) => ({ ...s, key: `station-row-${++stationKey}` }));
+
+/** Umpan balik ditampilkan di kartu tempat aksinya dilakukan. */
+type NoticeArea = 'printer' | 'reminder' | 'notification' | 'save';
+const errorText = (error: unknown, fallback: string) => (error instanceof ApiClientError ? error.message : fallback);
 
 export function OutletSettingsAdmin() {
   const settingsQuery = useQuery({
@@ -48,7 +61,8 @@ export function OutletSettingsAdmin() {
     );
   }
 
-  return <OutletSettingsForm key={settingsQuery.dataUpdatedAt} initial={settingsQuery.data} />;
+  // Tanpa key: pengambilan ulang di latar tidak boleh menghapus isian yang belum disimpan.
+  return <OutletSettingsForm initial={settingsQuery.data} />;
 }
 
 function OutletSettingsForm({ initial }: { initial: OutletSettingsDto }) {
@@ -57,15 +71,17 @@ function OutletSettingsForm({ initial }: { initial: OutletSettingsDto }) {
   const [qrisEnabled, setQrisEnabled] = useState(initial.qrisEnabled);
   const [serviceMode, setServiceMode] = useState<ServiceMode>(initial.serviceMode);
   const [stockReminderHours, setStockReminderHours] = useState<number[]>(initial.stockReminderHours);
-  const [printerStations, setPrinterStations] = useState<PrinterStationConfig[]>(
-    initial.printerStations.length > 0 ? initial.printerStations : DEFAULT_PRINTER_STATIONS,
-  );
+  const [printerStations, setPrinterStations] = useState<StationRow[]>(() => toRows(initial.printerStations));
 
+  // Kosong = tidak diubah. Menghapus nilai tersimpan harus lewat tombol "Hapus", bukan dengan mengosongkan isian.
   const [telegramBotToken, setTelegramBotToken] = useState('');
-  const [tokenEdited, setTokenEdited] = useState(false);
+  const [removeToken, setRemoveToken] = useState(false);
   const [telegramChatId, setTelegramChatId] = useState(initial.telegramChatId ?? '');
   const [whatsappWebhookUrl, setWhatsappWebhookUrl] = useState('');
-  const [webhookEdited, setWebhookEdited] = useState(false);
+  const [removeWebhook, setRemoveWebhook] = useState(false);
+  const [notice, setNotice] = useState<(Notice & { area: NoticeArea }) | null>(null);
+  const report = (area: NoticeArea, tone: Notice['tone'], text: string) => setNotice({ area, tone, text });
+  const noticeFor = (area: NoticeArea) => notice?.area === area && <AdminNotice notice={notice} />;
 
   const [printerTestResult, setPrinterTestResult] = useState<PrintStationResult | null>(null);
   const [notifTestResult, setNotifTestResult] = useState<NotificationTestResult | null>(null);
@@ -79,11 +95,14 @@ function OutletSettingsForm({ initial }: { initial: OutletSettingsDto }) {
     onSuccess: (updated) => {
       queryClient.setQueryData(['admin-outlet-settings'], updated);
       void queryClient.invalidateQueries({ queryKey: ['cashier-operational-info'] });
-      toast('Pengaturan outlet berhasil disimpan');
+      setPrinterStations(toRows(updated.printerStations));
+      setTelegramBotToken('');
+      setRemoveToken(false);
+      setWhatsappWebhookUrl('');
+      setRemoveWebhook(false);
+      report('save', 'success', 'Pengaturan outlet berhasil disimpan.');
     },
-    onError: (err) => {
-      toast(err instanceof ApiClientError ? err.message : 'Gagal menyimpan pengaturan outlet.');
-    },
+    onError: (err) => report('save', 'error', errorText(err, 'Gagal menyimpan pengaturan outlet.')),
   });
 
   const testPrinterMutation = useMutation({
@@ -93,33 +112,25 @@ function OutletSettingsForm({ initial }: { initial: OutletSettingsDto }) {
         body: JSON.stringify({ stationId }),
       }),
     onSuccess: (res) => {
+      setNotice(null);
       setPrinterTestResult(res);
-      toast(res.success ? `Tes cetak ${res.stationName} berhasil` : res.message);
     },
-    onError: (err) => {
-      toast(err instanceof ApiClientError ? err.message : 'Gagal menguji printer.');
-    },
+    onError: (err) => report('printer', 'error', errorText(err, 'Gagal menguji printer.')),
   });
 
   const testNotifMutation = useMutation({
     mutationFn: () => staffFetch<NotificationTestResult>('/outlet/notifications/test', { method: 'POST' }),
     onSuccess: (res) => {
+      setNotice(null);
       setNotifTestResult(res);
-      toast('Tes notifikasi selesai dikirim');
     },
-    onError: (err) => {
-      toast(err instanceof ApiClientError ? err.message : 'Gagal mengirim tes notifikasi.');
-    },
+    onError: (err) => report('notification', 'error', errorText(err, 'Gagal mengirim tes notifikasi.')),
   });
 
   const pingReminderMutation = useMutation({
     mutationFn: () => staffFetch('/outlet/stock-reminder/ping', { method: 'POST' }),
-    onSuccess: () => {
-      toast('Pengingat cek stok dipancarkan ke dashboard kasir');
-    },
-    onError: (err) => {
-      toast(err instanceof ApiClientError ? err.message : 'Gagal mengirim pengingat kasir.');
-    },
+    onSuccess: () => report('reminder', 'success', 'Pengingat cek stok dikirim ke dashboard kasir.'),
+    onError: (err) => report('reminder', 'error', errorText(err, 'Gagal mengirim pengingat kasir.')),
   });
 
   const toggleHour = (hour: number) => {
@@ -135,10 +146,12 @@ function OutletSettingsForm({ initial }: { initial: OutletSettingsDto }) {
   };
 
   const addStation = () => {
-    const suffix = printerStations.length + 1;
+    let suffix = printerStations.length + 1;
+    while (printerStations.some((s) => s.id === `station-${suffix}`)) suffix += 1;
     setPrinterStations((prev) => [
       ...prev,
       {
+        key: `station-row-${++stationKey}`,
         id: `station-${suffix}`,
         name: `Stasiun ${suffix}`,
         type: 'NETWORK_LAN',
@@ -152,7 +165,7 @@ function OutletSettingsForm({ initial }: { initial: OutletSettingsDto }) {
 
   const removeStation = (index: number) => {
     if (printerStations.length <= 1) {
-      toast('Minimal harus ada satu stasiun printer.');
+      report('printer', 'error', 'Minimal harus ada satu stasiun printer.');
       return;
     }
     setPrinterStations((prev) => prev.filter((_, idx) => idx !== index));
@@ -160,8 +173,8 @@ function OutletSettingsForm({ initial }: { initial: OutletSettingsDto }) {
 
   const handleSave = () => {
     const sanitizedStations = printerStations.map((s) => ({
-      id: s.id.trim().toLowerCase().replace(/[^a-z0-9-_]/g, '') || 'cashier',
-      name: s.name.trim() || 'Stasiun Printer',
+      id: s.id.trim().toLowerCase().replace(/[^a-z0-9-_]/g, ''),
+      name: s.name.trim(),
       type: s.type,
       host: s.type === 'NETWORK_LAN' ? (s.host?.trim() || null) : null,
       port: s.type === 'NETWORK_LAN' ? Number(s.port || 9100) : null,
@@ -175,10 +188,22 @@ function OutletSettingsForm({ initial }: { initial: OutletSettingsDto }) {
       stockReminderHours,
       telegramChatId: telegramChatId.trim() || null,
       printerStations: sanitizedStations,
-      ...(tokenEdited ? { telegramBotToken: telegramBotToken.trim() || null } : {}),
-      ...(webhookEdited ? { whatsappWebhookUrl: whatsappWebhookUrl.trim() || null } : {}),
+      ...(removeToken ? { telegramBotToken: null } : telegramBotToken.trim() ? { telegramBotToken: telegramBotToken.trim() } : {}),
+      ...(removeWebhook
+        ? { whatsappWebhookUrl: null }
+        : whatsappWebhookUrl.trim()
+          ? { whatsappWebhookUrl: whatsappWebhookUrl.trim() }
+          : {}),
     };
 
+    const ids = sanitizedStations.map((s) => s.id);
+    if (ids.some((id) => !id) || sanitizedStations.some((s) => !s.name)) {
+      return report('save', 'error', 'ID dan nama setiap stasiun printer wajib diisi.');
+    }
+    if (new Set(ids).size !== ids.length) return report('save', 'error', 'ID stasiun printer tidak boleh sama.');
+    const parsed = outletSettingsUpdateSchema.safeParse(payload);
+    if (!parsed.success) return report('save', 'error', parsed.error.issues[0]?.message ?? 'Pengaturan belum valid.');
+    setNotice(null);
     saveMutation.mutate(payload);
   };
 
@@ -247,7 +272,7 @@ function OutletSettingsForm({ initial }: { initial: OutletSettingsDto }) {
             <Button
               type="button"
               variant="secondary"
-              onClick={() => setPrinterStations(DEFAULT_PRINTER_STATIONS)}
+              onClick={() => setPrinterStations(toRows(DEFAULT_PRINTER_STATIONS))}
             >
               Reset Default
             </Button>
@@ -259,7 +284,7 @@ function OutletSettingsForm({ initial }: { initial: OutletSettingsDto }) {
 
         <div className="mt-4 space-y-3">
           {printerStations.map((st, idx) => (
-            <div key={`${st.id}-${idx}`} className="rounded-card border border-line bg-cream/40 p-3.5">
+            <div key={st.key} role="group" aria-label={`Stasiun ${idx + 1}`} className="rounded-card border border-line bg-cream/40 p-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5">
                 <div className="flex items-center gap-2">
                   <Badge tone={st.isActive ? 'primary' : 'neutral'}>{st.id}</Badge>
@@ -275,7 +300,7 @@ function OutletSettingsForm({ initial }: { initial: OutletSettingsDto }) {
                     <Button
                       type="button"
                       variant="secondary"
-                      loading={testPrinterMutation.isPending}
+                      loading={testPrinterMutation.isPending && testPrinterMutation.variables === st.id}
                       onClick={() => testPrinterMutation.mutate(st.id)}
                     >
                       Tes Cetak LAN
@@ -284,7 +309,7 @@ function OutletSettingsForm({ initial }: { initial: OutletSettingsDto }) {
                   <button
                     type="button"
                     onClick={() => removeStation(idx)}
-                    className="px-2 py-1 text-xs font-bold text-danger hover:underline"
+                    className="min-h-11 px-2 text-xs font-bold text-danger hover:underline"
                   >
                     Hapus
                   </button>
@@ -357,6 +382,8 @@ function OutletSettingsForm({ initial }: { initial: OutletSettingsDto }) {
             Hasil tes {printerTestResult.stationName}: {printerTestResult.message}
           </p>
         )}
+        <p className="mt-3 text-xs text-muted">Tes cetak memakai pengaturan yang sudah disimpan.</p>
+        {noticeFor('printer')}
       </Card>
 
       {/* 3. Pengingat Cek Stok Harian Kasir */}
@@ -379,14 +406,16 @@ function OutletSettingsForm({ initial }: { initial: OutletSettingsDto }) {
         </div>
 
         <div className="mt-4 flex flex-wrap gap-2">
-          {REMINDER_HOUR_CHOICES.map((hour) => {
+          {[...new Set([...REMINDER_HOUR_CHOICES, ...initial.stockReminderHours])].sort((a, b) => a - b).map((hour) => {
             const active = stockReminderHours.includes(hour);
             return (
               <button
                 key={hour}
                 type="button"
+                aria-pressed={active}
+                disabled={!active && stockReminderHours.length >= MAX_REMINDER_HOURS}
                 onClick={() => toggleHour(hour)}
-                className={`min-h-10 rounded-control border px-3 text-xs font-bold transition-colors ${
+                className={`min-h-11 disabled:opacity-60 rounded-control border px-3 text-xs font-bold transition-colors ${
                   active
                     ? 'border-primary bg-primary text-cream'
                     : 'border-line bg-surface text-muted hover:text-ink'
@@ -397,6 +426,8 @@ function OutletSettingsForm({ initial }: { initial: OutletSettingsDto }) {
             );
           })}
         </div>
+        <p className="mt-2 text-xs text-muted">Maksimal {MAX_REMINDER_HOURS} jam.</p>
+        {noticeFor('reminder')}
       </Card>
 
       {/* 4. Notifikasi Eksternal Owner */}
@@ -424,13 +455,13 @@ function OutletSettingsForm({ initial }: { initial: OutletSettingsDto }) {
               label="Telegram Bot Token"
               type="password"
               placeholder={
-                initial.telegramBotTokenConfigured && !tokenEdited
+                initial.telegramBotTokenConfigured && !removeToken
                   ? `Tersimpan (${initial.telegramBotTokenMasked ?? '****'})`
                   : '123456:ABC-DEF...'
               }
               value={telegramBotToken}
               onChange={(e) => {
-                setTokenEdited(true);
+                setRemoveToken(false);
                 setTelegramBotToken(e.target.value);
               }}
               hint="Token dari @BotFather. Biarkan kosong jika tidak ingin mengubah token tersimpan."
@@ -439,14 +470,15 @@ function OutletSettingsForm({ initial }: { initial: OutletSettingsDto }) {
               <button
                 type="button"
                 onClick={() => {
-                  setTokenEdited(true);
                   setTelegramBotToken('');
+                  setRemoveToken((v) => !v);
                 }}
-                className="mt-1 text-xs font-bold text-danger hover:underline"
+                className="mt-1 min-h-11 text-xs font-bold text-danger hover:underline"
               >
-                Hapus Token Tersimpan
+                {removeToken ? 'Batal hapus token' : 'Hapus Token Tersimpan'}
               </button>
             )}
+            {removeToken && <p className="text-xs font-semibold text-warning">Token akan dihapus setelah disimpan.</p>}
           </div>
 
           <Input
@@ -463,13 +495,13 @@ function OutletSettingsForm({ initial }: { initial: OutletSettingsDto }) {
             label="WhatsApp Webhook URL (Opsional, wajib HTTPS)"
             type="url"
             placeholder={
-              initial.whatsappWebhookUrlConfigured && !webhookEdited
+              initial.whatsappWebhookUrlConfigured && !removeWebhook
                 ? `Tersimpan (${initial.whatsappWebhookUrlMasked ?? 'https://••••'})`
                 : 'https://hook.example.com/wa-matwona'
             }
             value={whatsappWebhookUrl}
             onChange={(e) => {
-              setWebhookEdited(true);
+              setRemoveWebhook(false);
               setWhatsappWebhookUrl(e.target.value);
             }}
             hint="Endpoint HTTPS publik POST JSON untuk relay gateway WhatsApp. Biarkan kosong jika tidak mengubah URL tersimpan."
@@ -478,16 +510,18 @@ function OutletSettingsForm({ initial }: { initial: OutletSettingsDto }) {
             <button
               type="button"
               onClick={() => {
-                setWebhookEdited(true);
                 setWhatsappWebhookUrl('');
+                setRemoveWebhook((v) => !v);
               }}
-              className="mt-1 text-xs font-bold text-danger hover:underline"
+              className="mt-1 min-h-11 text-xs font-bold text-danger hover:underline"
             >
-              Hapus Webhook Tersimpan
+              {removeWebhook ? 'Batal hapus webhook' : 'Hapus Webhook Tersimpan'}
             </button>
           )}
+          {removeWebhook && <p className="text-xs font-semibold text-warning">Webhook akan dihapus setelah disimpan.</p>}
         </div>
 
+        {noticeFor('notification')}
         {notifTestResult && (
           <div className="mt-3 space-y-1 rounded-card border border-line bg-cream/60 p-3 text-xs">
             <p className={notifTestResult.telegram.sent ? 'font-bold text-primary' : 'text-muted'}>
@@ -500,7 +534,8 @@ function OutletSettingsForm({ initial }: { initial: OutletSettingsDto }) {
         )}
       </Card>
 
-      <div className="flex justify-end">
+      <div className="flex flex-col items-end gap-3">
+        {noticeFor('save')}
         <Button type="button" size="lg" loading={saveMutation.isPending} onClick={handleSave}>
           Simpan Pengaturan Outlet
         </Button>
