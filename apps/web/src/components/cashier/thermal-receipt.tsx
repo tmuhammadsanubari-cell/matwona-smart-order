@@ -192,6 +192,15 @@ export function ThermalReceiptModal({ order, onClose }: ThermalReceiptModalProps
           })}
         </div>
 
+        {ticketsQuery.isError && !ticketsQuery.data && (
+          <div role="alert" className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-control bg-warning-soft p-2.5 text-xs font-semibold text-warning">
+            <span>Tiket dapur/bar gagal dimuat. Yang tampil hanya struk kasir cadangan.</span>
+            <Button type="button" variant="secondary" loading={ticketsQuery.isFetching} onClick={() => void ticketsQuery.refetch()}>
+              Coba lagi
+            </Button>
+          </div>
+        )}
+
         {/* Info tipe printer aktif */}
         <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
           <div className="flex items-center gap-2">

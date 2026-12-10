@@ -485,4 +485,16 @@ describe('Cetak tiket station (FR-024)', () => {
     expect(await screen.findByText('Agen lokal')).toBeTruthy();
     expect(fetchMock).toHaveBeenCalledWith('/orders/1/print', { method: 'POST', body: '{"stationId":"kitchen","mode":"agent"}' });
   });
+
+  it('memberi tahu kasir bila tiket stasiun gagal dimuat', async () => {
+    fetchMock.mockImplementation(async (path: string) => {
+      if (path === '/auth/me') return USER;
+      if (path.startsWith('/orders?')) return orders;
+      throw new Error(path);
+    });
+    renderDashboard();
+    fireEvent.click(await screen.findByRole('button', { name: 'Cetak Struk' }));
+
+    expect(await screen.findByText(/Tiket dapur\/bar gagal dimuat/)).toBeTruthy();
+  });
 });

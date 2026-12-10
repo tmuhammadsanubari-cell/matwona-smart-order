@@ -88,6 +88,32 @@ describe('Pengaturan outlet (FR-024, FR-026, FR-028)', () => {
     expect(patches()).toHaveLength(0);
   });
 
+  it('tes printer ditahan sampai perubahan koneksi stasiun disimpan', async () => {
+    renderWith(<OutletSettingsAdmin />);
+    const station = await screen.findByRole('group', { name: 'Stasiun 2' });
+    fireEvent.change(within(station).getByRole('combobox'), { target: { value: 'NETWORK_LAN' } });
+    fireEvent.click(within(station).getByRole('button', { name: 'Tes Cetak LAN' }));
+
+    expect(screen.getByRole('alert').textContent).toBe('Simpan pengaturan dulu sebelum menguji stasiun ini.');
+    expect(fetchMock.mock.calls.some((c) => c[0] === '/outlet/printers/test')).toBe(false);
+  });
+
+  it('stasiun yang masih dipakai kategori tidak bisa dihapus', async () => {
+    fetchMock.mockImplementation(async (path: string) =>
+      path === '/categories'
+        ? [{ id: 'c1', name: 'Bakaran', sortOrder: 0, isActive: true, itemCount: 1, printerStation: 'grill' }]
+        : structuredClone(settings),
+    );
+    const client = renderWith(<OutletSettingsAdmin />);
+    const station = await screen.findByRole('group', { name: 'Stasiun 2' });
+    await waitFor(() => expect(client.getQueryData(['admin', 'categories'])).toBeTruthy());
+    fireEvent.click(within(station).getByRole('button', { name: 'Hapus' }));
+    save();
+
+    expect(screen.getByRole('alert').textContent).toContain('Bakaran (grill)');
+    expect(patches()).toHaveLength(0);
+  });
+
   it('form kategori memakai stasiun dari pengaturan outlet', async () => {
     renderWith(
       <CategoryFormSheet category={null} busy={false} serverError={null} onClose={() => {}} onCreate={() => {}} onUpdate={() => {}} />,

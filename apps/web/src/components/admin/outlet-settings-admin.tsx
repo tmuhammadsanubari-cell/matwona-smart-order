@@ -15,6 +15,7 @@ import { ApiClientError } from '@/lib/api';
 import { staffFetch } from '@/lib/staff-api';
 import { Badge, Button, Card, Input, Switch } from '@/components/ui';
 import { AdminNotice, type Notice } from './admin-notice';
+import { useCategories } from './use-menu-admin';
 
 interface NotificationTestResult {
   telegram: { configured: boolean; sent: boolean; message: string };
@@ -67,6 +68,7 @@ export function OutletSettingsAdmin() {
 
 function OutletSettingsForm({ initial }: { initial: OutletSettingsDto }) {
   const queryClient = useQueryClient();
+  const categoriesQuery = useCategories();
 
   const [qrisEnabled, setQrisEnabled] = useState(initial.qrisEnabled);
   const [serviceMode, setServiceMode] = useState<ServiceMode>(initial.serviceMode);
@@ -145,6 +147,20 @@ function OutletSettingsForm({ initial }: { initial: OutletSettingsDto }) {
     );
   };
 
+  const testStation = (station: StationRow) => {
+    setPrinterTestResult(null);
+    // Server menguji koneksi yang tersimpan, bukan isian di layar.
+    const saved = initial.printerStations.find((s) => s.id === station.id);
+    const unsaved =
+      !saved ||
+      saved.type !== station.type ||
+      (saved.host ?? '') !== (station.host ?? '').trim() ||
+      (saved.port ?? 9100) !== (station.port ?? 9100);
+    if (unsaved) return report('printer', 'error', 'Simpan pengaturan dulu sebelum menguji stasiun ini.');
+    setNotice(null);
+    testPrinterMutation.mutate(station.id);
+  };
+
   const addStation = () => {
     let suffix = printerStations.length + 1;
     while (printerStations.some((s) => s.id === `station-${suffix}`)) suffix += 1;
@@ -201,6 +217,15 @@ function OutletSettingsForm({ initial }: { initial: OutletSettingsDto }) {
       return report('save', 'error', 'ID dan nama setiap stasiun printer wajib diisi.');
     }
     if (new Set(ids).size !== ids.length) return report('save', 'error', 'ID stasiun printer tidak boleh sama.');
+    // Kategori yang stasiunnya hilang jatuh ke tiket cadangan tanpa printer, jadi tiketnya tidak sampai ke dapur.
+    const removed = initial.printerStations.map((s) => s.id).filter((id) => id !== 'cashier' && !ids.includes(id));
+    const orphaned = removed.length
+      ? (categoriesQuery.data ?? []).filter((c) => removed.includes(c.printerStation ?? 'kitchen'))
+      : [];
+    if (orphaned.length > 0) {
+      const names = orphaned.map((c) => `${c.name} (${c.printerStation ?? 'kitchen'})`).join(', ');
+      return report('save', 'error', `Stasiun masih dipakai kategori: ${names}. Pindahkan stasiunnya di halaman Menu dulu.`);
+    }
     const parsed = outletSettingsUpdateSchema.safeParse(payload);
     if (!parsed.success) return report('save', 'error', parsed.error.issues[0]?.message ?? 'Pengaturan belum valid.');
     setNotice(null);
@@ -301,7 +326,7 @@ function OutletSettingsForm({ initial }: { initial: OutletSettingsDto }) {
                       type="button"
                       variant="secondary"
                       loading={testPrinterMutation.isPending && testPrinterMutation.variables === st.id}
-                      onClick={() => testPrinterMutation.mutate(st.id)}
+                      onClick={() => testStation(st)}
                     >
                       Tes Cetak LAN
                     </Button>
