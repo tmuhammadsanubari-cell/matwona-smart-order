@@ -28,6 +28,7 @@ const buildFallbackCashierTicket = (order: StaffOrderDto): SplitPrintTicket => {
     'MATWONA - TUNA & AYAM KAMPUNG',
     `Order   : ${order.orderCode}`,
     `Meja    : ${order.table || '-'}`,
+    ...(order.pagerNumber ? [`Pager   : ${order.pagerNumber}`] : []),
     `Nama    : ${order.customerName}`,
     `Waktu   : ${formatWibTimestamp(order.createdAt)} WIB`,
     '--------------------------------',
@@ -53,7 +54,8 @@ const buildFallbackCashierTicket = (order: StaffOrderDto): SplitPrintTicket => {
     createdAt: order.createdAt,
     paymentMethod: order.paymentMethod,
     paymentStatus: order.paymentStatus,
-    serviceMode: 'SELF_PICKUP_PAGER',
+    pagerNumber: order.pagerNumber ?? null,
+    serviceMode: order.serviceMode ?? 'SELF_PICKUP_PAGER',
     subtotalAmount: order.subtotalAmount,
     discountAmount: order.discountAmount,
     totalAmount: order.totalAmount,
@@ -75,9 +77,24 @@ const STATION_TYPE_LABEL: Record<SplitPrintTicket['type'], string> = {
   BLUETOOTH: 'Bluetooth / Browser',
 };
 
+type PrintMode = 'auto' | 'direct' | 'agent';
+
+const PRINT_MODE_LABEL: Record<PrintMode, string> = {
+  auto: 'Otomatis (ikut pengaturan server)',
+  direct: 'Langsung dari server ke printer LAN',
+  agent: 'Lewat agen cetak lokal',
+};
+
+const DISPATCH_LABEL: Record<NonNullable<PrintStationResult['dispatchedVia']>, string> = {
+  PRINT_AGENT: 'Agen lokal',
+  DIRECT_LAN: 'LAN langsung',
+  BROWSER: 'Browser',
+};
+
 export function ThermalReceiptModal({ order, onClose }: ThermalReceiptModalProps) {
   const [selectedStationId, setSelectedStationId] = useState<string>('cashier');
   const [printResults, setPrintResults] = useState<PrintStationResult[] | null>(null);
+  const [mode, setMode] = useState<PrintMode>('auto');
 
   const ticketsQuery = useQuery({
     queryKey: ['order-tickets', order.id],
@@ -98,7 +115,7 @@ export function ThermalReceiptModal({ order, onClose }: ThermalReceiptModalProps
     mutationFn: (stationId?: string) =>
       staffFetch<PrintStationResult[]>(`/orders/${order.id}/print`, {
         method: 'POST',
-        body: JSON.stringify(stationId ? { stationId } : {}),
+        body: JSON.stringify({ ...(stationId ? { stationId } : {}), ...(mode !== 'auto' ? { mode } : {}) }),
       }),
     onSuccess: (results) => {
       setPrintResults(results);
@@ -216,6 +233,12 @@ export function ThermalReceiptModal({ order, onClose }: ThermalReceiptModalProps
                 <span>Meja/Antrean</span>
                 <span className="font-bold">{activeTicket.table || '-'}</span>
               </div>
+              {activeTicket.pagerNumber && (
+                <div className="flex justify-between">
+                  <span>Pager</span>
+                  <span className="font-bold">{activeTicket.pagerNumber}</span>
+                </div>
+              )}
               <div className="flex justify-between">
                 <span>Pelanggan</span>
                 <span>{activeTicket.customerName}</span>
@@ -288,9 +311,27 @@ export function ThermalReceiptModal({ order, onClose }: ThermalReceiptModalProps
                 <span className={res.success ? 'text-primary' : 'text-danger'}>
                   {res.message}
                 </span>
+                {res.dispatchedVia && <Badge tone="neutral">{DISPATCH_LABEL[res.dispatchedVia]}</Badge>}
               </div>
             ))}
           </div>
+        )}
+
+        {hasLanTicket && (
+          <label className="mt-3 flex flex-col gap-1 text-xs font-bold text-ink">
+            Jalur cetak LAN
+            <select
+              value={mode}
+              onChange={(e) => setMode(e.target.value as PrintMode)}
+              className="min-h-11 rounded-control border-[1.5px] border-line-strong bg-surface px-3 text-sm font-semibold text-ink focus:border-primary focus:outline-none"
+            >
+              {(Object.keys(PRINT_MODE_LABEL) as PrintMode[]).map((value) => (
+                <option key={value} value={value}>
+                  {PRINT_MODE_LABEL[value]}
+                </option>
+              ))}
+            </select>
+          </label>
         )}
 
         <div className="mt-4 flex flex-wrap items-center justify-end gap-2">

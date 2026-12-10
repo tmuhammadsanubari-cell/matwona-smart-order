@@ -44,6 +44,8 @@ export function OrderCard({ order, highlighted, busy, onAdvance, onMarkPaid, onC
   const next = primaryNextStatus(order);
   const canCancel = order.allowedNextStatuses.includes('CANCELLED');
   const awaitingQris = order.paymentMethod === 'QRIS' && order.paymentStatus !== 'PAID' && order.status === 'NEW';
+  // Mode pager: server baru mengizinkan proses setelah lunas (FR-026).
+  const awaitingPagerPayment = order.serviceMode === 'SELF_PICKUP_PAGER' && order.paymentMethod === 'CASHIER' && order.canMarkPaid;
 
   return (
     <Card
@@ -63,6 +65,11 @@ export function OrderCard({ order, highlighted, busy, onAdvance, onMarkPaid, onC
       <div className="flex items-start justify-between gap-2">
         <div className="flex min-w-0 flex-col gap-0.5">
           <p className="text-2xl leading-none font-extrabold text-primary">Meja {order.table}</p>
+          {order.pagerNumber && (
+            <Badge tone="info" className="self-start">
+              Pager {order.pagerNumber}
+            </Badge>
+          )}
           <p className="text-sm font-bold break-words text-ink">{order.customerName}</p>
           {order.customerPhone && <p className="text-xs font-semibold text-muted">{maskPhone(order.customerPhone)}</p>}
         </div>
@@ -103,6 +110,9 @@ export function OrderCard({ order, highlighted, busy, onAdvance, onMarkPaid, onC
       </div>
 
       {awaitingQris && <p className="text-xs font-semibold text-muted">Pesanan QRIS belum lunas, belum bisa dikonfirmasi.</p>}
+      {awaitingPagerPayment && (
+        <p className="text-xs font-semibold text-muted">Terima pembayaran dulu, lalu berikan pager. Pesanan diproses setelah lunas.</p>
+      )}
       {order.status === 'CANCELLED' && order.cancelReason && (
         <p className="text-sm font-semibold text-danger">Dibatalkan: {order.cancelReason}</p>
       )}

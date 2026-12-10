@@ -4,6 +4,7 @@ import { ErrorCode, SocketEvent } from 'shared';
 import type { StaffOrderDto } from 'shared';
 import { ApiClientError } from '@/lib/api';
 import { playNewOrderSound } from '@/lib/notification-sound';
+import { printTicketTexts } from '@/lib/print-tickets';
 import { connectRealtime } from '@/lib/socket';
 import { staffFetch } from '@/lib/staff-api';
 import { CashierDashboard } from './cashier-dashboard';
@@ -16,6 +17,7 @@ vi.mock('@/lib/staff-api', async (importOriginal) => ({
   refreshSession: vi.fn(),
 }));
 vi.mock('@/lib/socket', () => ({ connectRealtime: vi.fn() }));
+vi.mock('@/lib/print-tickets', () => ({ printTicketTexts: vi.fn() }));
 vi.mock('@/lib/notification-sound', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/notification-sound')>()),
   playNewOrderSound: vi.fn(),
@@ -236,5 +238,251 @@ describe('Dashboard kasir (FR-008)', () => {
 
     fireEvent.change(screen.getByLabelText('Dari'), { target: { value: '2026-11-01' } });
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringMatching(/from=2026-11-01/)));
+  });
+});
+
+describe('Mode pager (FR-026)', () => {
+  const pagerOrder = () => order('1', { serviceMode: 'SELF_PICKUP_PAGER', allowedNextStatuses: ['CANCELLED'] });
+
+  function mockMarkPaid(result: (body: { pagerNumber?: string }) => StaffOrderDto) {
+    fetchMock.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === '/auth/me') return USER;
+      if (path.startsWith('/orders?')) return orders;
+      if (path === '/orders/1/mark-paid') return result(JSON.parse(init!.body as string));
+      throw new Error(path);
+    });
+  }
+  const paid = (pagerNumber?: string) =>
+    order('1', {
+      serviceMode: 'SELF_PICKUP_PAGER',
+      paymentStatus: 'PAID',
+      canMarkPaid: false,
+      ...(pagerNumber ? { pagerNumber } : {}),
+    });
+  const openSheet = async () => {
+    fireEvent.click(await screen.findByRole('button', { name: 'Tandai lunas' }));
+    return screen.getByRole('dialog', { name: 'Tandai lunas MTW-261105-0001' });
+  };
+
+  it('Tandai lunas meminta nomor pager lalu menampilkannya di kartu', async () => {
+    orders = [pagerOrder()];
+    mockMarkPaid((body) => paid(body.pagerNumber));
+    renderDashboard();
+    expect(await screen.findByText(/berikan pager/)).toBeTruthy();
+
+    const sheet = await openSheet();
+    fireEvent.change(within(sheet).getByLabelText('Nomor pager (opsional)'), { target: { value: ' P-12 ' } });
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Tandai lunas' }));
+
+    expect(await within(card('MTW-261105-0001')).findByText('Pager P-12')).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByText(/berikan pager/)).toBeNull();
+    expect(fetchMock).toHaveBeenCalledWith('/orders/1/mark-paid', { method: 'POST', body: '{"pagerNumber":"P-12"}' });
+  });
+
+  it('nomor pager boleh dikosongkan', async () => {
+    orders = [pagerOrder()];
+    mockMarkPaid(() => paid());
+    renderDashboard();
+    const sheet = await openSheet();
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Tandai lunas' }));
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(fetchMock).toHaveBeenCalledWith('/orders/1/mark-paid', { method: 'POST', body: '{}' });
+  });
+
+  it('gagal disimpan → panel tetap terbuka dengan pesan server', async () => {
+    orders = [pagerOrder()];
+    mockMarkPaid(() => {
+      throw new ApiClientError(400, { code: ErrorCode.VALIDATION_ERROR, message: 'Pesanan ini tidak bisa ditandai lunas.' });
+    });
+    renderDashboard();
+    const sheet = await openSheet();
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Tandai lunas' }));
+
+    expect((await within(sheet).findByRole('alert')).textContent).toContain('tidak bisa ditandai lunas');
+  });
+
+  it('struk cadangan mencantumkan nomor pager', async () => {
+    orders = [paid('P-7')];
+    renderDashboard();
+    fireEvent.click(await screen.findByRole('button', { name: 'Cetak Struk' }));
+    const receipt = screen.getByRole('dialog', { name: /Cetak Struk/ });
+    expect(within(receipt).getByText('P-7')).toBeTruthy();
+  });
+});
+
+describe('Jam berjalan di dashboard kasir (FR-008, FR-012)', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const info = (lowStockItems: number, stockReminderHours = [14]) => ({
+    qrisEnabled: false,
+    serviceMode: 'SELF_PICKUP_PAGER',
+    stockReminderHours,
+    printerStations: [],
+    lowStockItems: Array.from({ length: lowStockItems }, (_, i) => ({ id: `m${i}`, name: `Menu ${i}`, stock: 1, isAvailable: true })),
+  });
+  const mockInfo = (value: ReturnType<typeof info>) =>
+    fetchMock.mockImplementation(async (path: string) => {
+      if (path === '/auth/me') return USER;
+      if (path.startsWith('/orders?')) return orders;
+      if (path === '/outlet/cashier-info') return value;
+      throw new Error(path);
+    });
+  /** Jam WIB = UTC+7. */
+  const startAt = (utc: string) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date(utc));
+  };
+  const passMinutes = (minutes: number) => act(() => vi.advanceTimersByTimeAsync(minutes * 60_000));
+
+  it('pengingat cek stok muncul saat jam jadwal tiba tanpa muat ulang', async () => {
+    startAt('2026-11-05T06:59:00Z');
+    mockInfo(info(0));
+    renderDashboard();
+    await screen.findByText('MTW-261105-0001');
+    expect(screen.queryByText(/Pengingat Cek Stok/)).toBeNull();
+
+    await passMinutes(2);
+    expect(screen.getByText('Pengingat Cek Stok (14:00 WIB)')).toBeTruthy();
+  });
+
+  it('event stock.reminder dari server tampil walau stok aman dan di luar jadwal, juga setelah ditutup', async () => {
+    startAt('2026-11-05T03:30:00Z');
+    mockInfo(info(0));
+    renderDashboard();
+    await screen.findByText('MTW-261105-0001');
+    const remind = (triggeredAt: string) =>
+      socket.emitFromServer(SocketEvent.STOCK_REMINDER, { message: 'Jangan lupa cek stok.', lowStockItems: [], triggeredAt });
+
+    remind('2026-11-05T03:30:00Z');
+    expect(screen.getByText('Pengingat Cek Stok')).toBeTruthy();
+    expect(screen.getByText('Jangan lupa cek stok.')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Tutup pengingat stok' }));
+    expect(screen.queryByText('Pengingat Cek Stok')).toBeNull();
+    remind('2026-11-05T03:31:00Z');
+    expect(screen.getByText('Pengingat Cek Stok')).toBeTruthy();
+  });
+
+  it('di luar jadwal judulnya "Stok Menipis"; setelah ditutup muncul lagi di jam berikutnya', async () => {
+    startAt('2026-11-05T03:30:00Z');
+    mockInfo(info(2));
+    renderDashboard();
+    expect(await screen.findByText('Stok Menipis (2 menu)')).toBeTruthy();
+    expect(screen.queryByText(/Pengingat Cek Stok/)).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Tutup pengingat stok' }));
+    expect(screen.queryByText('Stok Menipis (2 menu)')).toBeNull();
+    await passMinutes(31);
+    expect(screen.getByText('Stok Menipis (2 menu)')).toBeTruthy();
+  });
+
+  it('lewat tengah malam daftar "hari ini" pindah ke tanggal baru', async () => {
+    startAt('2026-11-05T16:59:00Z');
+    renderDashboard();
+    await screen.findByText('MTW-261105-0001');
+    expect((screen.getByLabelText('Dari') as HTMLInputElement).value).toBe('2026-11-05');
+
+    await passMinutes(2);
+    expect((screen.getByLabelText('Dari') as HTMLInputElement).value).toBe('2026-11-06');
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/orders?from=2026-11-06&to=2026-11-06'));
+  });
+
+  it('rentang yang dipilih sendiri tidak bergeser saat tanggal berganti', async () => {
+    startAt('2026-11-05T16:59:00Z');
+    renderDashboard();
+    await screen.findByText('MTW-261105-0001');
+    fireEvent.change(screen.getByLabelText('Dari'), { target: { value: '2026-11-01' } });
+
+    await passMinutes(2);
+    expect((screen.getByLabelText('Dari') as HTMLInputElement).value).toBe('2026-11-01');
+  });
+});
+
+describe('Absensi PIN di dashboard kasir', () => {
+  it('PIN tidak tertinggal setelah panel ditutup', async () => {
+    fetchMock.mockImplementation(async (path: string) => {
+      if (path === '/auth/me') return USER;
+      if (path.startsWith('/orders?')) return orders;
+      if (path === '/attendance/staff-options') return [{ id: 'u1', name: 'Kasir 1', role: 'CASHIER', hasPin: true, clockedIn: false }];
+      throw new Error(path);
+    });
+    renderDashboard();
+    fireEvent.click(await screen.findByRole('button', { name: 'Absensi (PIN)' }));
+    fireEvent.change(await screen.findByLabelText('PIN Absensi (4–6 digit)'), { target: { value: '1234' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Tutup' }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Absensi (PIN)' }));
+    expect(((await screen.findByLabelText('PIN Absensi (4–6 digit)')) as HTMLInputElement).value).toBe('');
+  });
+});
+
+describe('Cetak tiket station (FR-024)', () => {
+  const ticket = (stationId: string, type: 'BROWSER' | 'NETWORK_LAN', plainText: string) => ({
+    stationId,
+    stationName: stationId === 'kitchen' ? 'Dapur' : 'Kasir Depan',
+    type,
+    orderCode: 'MTW-261105-0001',
+    table: '5',
+    customerName: 'Rina',
+    createdAt: '2026-11-05T05:12:44Z',
+    paymentMethod: 'CASHIER' as const,
+    paymentStatus: 'PAID',
+    serviceMode: 'SELF_PICKUP_PAGER' as const,
+    items: [],
+    plainText,
+    escPosBase64: '',
+  });
+  const printEvent = (trigger: string) => ({
+    orderId: '1',
+    orderCode: 'MTW-261105-0001',
+    trigger,
+    tickets: [ticket('cashier', 'BROWSER', 'STRUK KASIR'), ticket('kitchen', 'NETWORK_LAN', 'TIKET DAPUR')],
+    triggeredAt: '2026-11-05T05:13:00Z',
+  });
+
+  beforeEach(() => vi.mocked(printTicketTexts).mockReset());
+
+  it('cetak otomatis dari server memberi tahu kasir, tanpa dialog bila opsi mati', async () => {
+    renderDashboard();
+    await screen.findByText('MTW-261105-0001');
+    socket.emitFromServer(SocketEvent.PRINT_TICKETS, printEvent('AUTO_PAID'));
+
+    expect(screen.getByText('Cek printer: tiket MTW-261105-0001 diteruskan')).toBeTruthy();
+    expect(printTicketTexts).not.toHaveBeenCalled();
+  });
+
+  it('opsi aktif → hanya tiket non-LAN dicetak perangkat ini, preferensi disimpan', async () => {
+    renderDashboard();
+    fireEvent.click(await screen.findByRole('button', { name: 'Cetak otomatis di perangkat ini: Mati' }));
+    expect(localStorage.getItem('matwona-cashier-autoprint')).toBe('on');
+    socket.emitFromServer(SocketEvent.PRINT_TICKETS, printEvent('AUTO_CONFIRMED'));
+    expect(printTicketTexts).toHaveBeenCalledWith(['STRUK KASIR']);
+
+    vi.mocked(printTicketTexts).mockClear();
+    socket.emitFromServer(SocketEvent.PRINT_TICKETS, printEvent('MANUAL'));
+    expect(printTicketTexts).not.toHaveBeenCalled();
+  });
+
+  it('cetak LAN bisa memilih jalur dan menampilkan hasil pengirimannya', async () => {
+    fetchMock.mockImplementation(async (path: string) => {
+      if (path === '/auth/me') return USER;
+      if (path.startsWith('/orders?')) return orders;
+      if (path === '/orders/1/tickets') return [ticket('kitchen', 'NETWORK_LAN', 'TIKET DAPUR')];
+      if (path === '/orders/1/print') {
+        return [{ stationId: 'kitchen', stationName: 'Dapur', type: 'NETWORK_LAN', success: true, message: 'Terkirim.', dispatchedVia: 'PRINT_AGENT' }];
+      }
+      throw new Error(path);
+    });
+    renderDashboard();
+    fireEvent.click(await screen.findByRole('button', { name: 'Cetak Struk' }));
+    fireEvent.change(await screen.findByLabelText('Jalur cetak LAN'), { target: { value: 'agent' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Kirim ke Printer LAN' }));
+
+    expect(await screen.findByText('Agen lokal')).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledWith('/orders/1/print', { method: 'POST', body: '{"stationId":"kitchen","mode":"agent"}' });
   });
 });

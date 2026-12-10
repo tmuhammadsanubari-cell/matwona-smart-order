@@ -6,7 +6,7 @@ import { formatRupiah } from 'shared';
 import type { MenuItemDto, PrinterStationConfig, ServiceMode } from 'shared';
 import { ApiClientError } from '@/lib/api';
 import { staffFetch } from '@/lib/staff-api';
-import { Badge, BottomSheet, Input, Switch, toast } from '@/components/ui';
+import { Badge, BottomSheet, Button, Input, Switch, toast } from '@/components/ui';
 
 export interface CashierOperationalInfo {
   qrisEnabled: boolean;
@@ -133,6 +133,13 @@ export function StockCheckSheet({ open, onClose }: StockCheckSheetProps) {
 
         {itemsQuery.isLoading ? (
           <p className="py-6 text-center text-sm text-muted">Memuat daftar menu...</p>
+        ) : itemsQuery.isError ? (
+          <div className="flex flex-col items-center gap-2 py-6">
+            <p role="alert" className="text-sm font-semibold text-danger">Daftar menu belum bisa dimuat.</p>
+            <Button type="button" variant="secondary" onClick={() => void itemsQuery.refetch()}>
+              Coba lagi
+            </Button>
+          </div>
         ) : sortedItems.length === 0 ? (
           <p className="py-6 text-center text-sm text-muted">
             Tidak ada menu yang cocok dengan filter ini.
