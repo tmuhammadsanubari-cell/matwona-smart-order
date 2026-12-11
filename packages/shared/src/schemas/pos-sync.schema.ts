@@ -164,6 +164,8 @@ export interface PosSyncDiffRow {
   variantLabel?: string | null;
   spiceLevel?: string | null;
   status: 'new' | 'changed' | 'unchanged';
+  /** true bila cocok dengan menu terarsip yang akan diaktifkan kembali saat diterapkan (#138). */
+  willUnarchive?: boolean;
   oldPrice?: number;
   newPrice: number;
   /** Field yang akan berubah bila diterapkan (hanya untuk status "changed"). */
@@ -190,6 +192,8 @@ export interface PosSyncPreviewDto {
     newCount: number;
     changedCount: number;
     unchangedCount: number;
+    /** Jumlah baris yang cocok dengan menu terarsip dan akan diaktifkan kembali saat diterapkan (#138). */
+    reactivatedCount?: number;
     missingCount?: number;
     errorCount: number;
   };

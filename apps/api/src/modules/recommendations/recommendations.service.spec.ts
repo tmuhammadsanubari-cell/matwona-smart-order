@@ -97,10 +97,55 @@ describe('RecommendationsService', () => {
   });
 
   describe('getModelStatus', () => {
-    it('returns active model metadata', async () => {
+    it('mengembalikan angka nol (bukan metrik tetap palsu) bila belum ada model terlatih', async () => {
       const status = await service.getModelStatus(outletId);
-      expect(status.activeModel).toBe('v1.2.0-fpgrowth');
-      expect(status.hitRateAt3).toBe(0.87);
+      expect(mockPrisma.recommendationModel.findFirst).toHaveBeenCalledWith({
+        where: { outletId },
+        orderBy: { createdAt: 'desc' },
+      });
+      expect(status.activeModel).toBe('belum-dilatih');
+      expect(status.rulesCount).toBe(0);
+      expect(status.hitRateAt3).toBe(0);
+      expect(status.precisionAt3).toBe(0);
+      expect(status.coveragePercent).toBe(0);
+    });
+
+    it('membaca metrik evaluasi asli (hitRateAt3, precisionAt3, coverage) dari recommendation_models', async () => {
+      mockPrisma.recommendationModel.findFirst.mockResolvedValue({
+        modelVersion: 'fpg-20261211-0300',
+        createdAt: new Date('2026-12-11T03:00:00+07:00'),
+        transactionCount: 145,
+        ruleCount: 18,
+        metrics: { hitRateAt3: 0.625, precisionAt3: 0.412, coverage: 0.785 },
+      });
+      const status = await service.getModelStatus(outletId);
+      expect(status).toMatchObject({
+        activeModel: 'fpg-20261211-0300',
+        trainingTransactions: 145,
+        rulesCount: 18,
+        hitRateAt3: 0.625,
+        precisionAt3: 0.412,
+        coveragePercent: 78.5,
+      });
+    });
+  });
+
+  describe('triggerRetrain', () => {
+    it('membaca data.rule_count dari respons FastAPI reco saat latih ulang', async () => {
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ success: true, data: { outlet_id: outletId, rule_count: 12, status: 'TRAINED' } }),
+      } as Response);
+
+      try {
+        const res = await service.triggerRetrain(outletId);
+        expect(res).toEqual({
+          triggered: true,
+          message: 'Model berhasil dilatih ulang. 12 aturan aktif.',
+        });
+      } finally {
+        fetchSpy.mockRestore();
+      }
     });
   });
 
