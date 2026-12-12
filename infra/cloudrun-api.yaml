@@ -43,7 +43,7 @@ spec:
               value: https://matwona-reco-HASH.a.run.app
             # Pasang secret berikut dari GCP Secret Manager saat deploy:
             # DATABASE_URL, REDIS_URL, JWT_ACCESS_SECRET, JWT_REFRESH_SECRET,
-            # RECO_INTERNAL_KEY (sama dengan service reco), MIDTRANS_SERVER_KEY, MIDTRANS_CLIENT_KEY,
+            # INTERNAL_API_KEY, MIDTRANS_SERVER_KEY, MIDTRANS_CLIENT_KEY,
             # CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET
           resources:
             limits:
