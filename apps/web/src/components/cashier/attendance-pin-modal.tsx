@@ -123,6 +123,13 @@ export function AttendancePinModal({ open, onClose }: AttendancePinModalProps) {
 
         {staffQuery.isLoading ? (
           <p className="mt-5 text-sm text-muted">Memuat daftar staf...</p>
+        ) : staffQuery.isError ? (
+          <div className="mt-5 flex flex-col items-start gap-2">
+            <p role="alert" className="text-sm font-semibold text-danger">Daftar staf belum bisa dimuat.</p>
+            <Button type="button" variant="secondary" onClick={() => void staffQuery.refetch()}>
+              Coba lagi
+            </Button>
+          </div>
         ) : staffList.length === 0 ? (
           <p className="mt-5 text-sm text-muted">Belum ada staf aktif di outlet ini.</p>
         ) : (
@@ -136,6 +143,8 @@ export function AttendancePinModal({ open, onClose }: AttendancePinModalProps) {
                 value={activeUser?.id ?? ''}
                 onChange={(e) => {
                   setSelectedUserId(e.target.value);
+                  setPin('');
+                  setNote('');
                   setErrorMsg(null);
                   setLastRecord(null);
                 }}

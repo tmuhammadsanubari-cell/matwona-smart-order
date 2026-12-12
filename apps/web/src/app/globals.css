@@ -134,20 +134,32 @@
   }
 }
 
+/* Cetak struk: selama pratinjau struk terbuka, hanya kertasnya yang dicetak. Elemen lain dibuang dari
+   layout (bukan sekadar disembunyikan) agar struk tidak berulang di setiap halaman. */
 @media print {
-  body * {
-    visibility: hidden !important;
+  html:has(#thermal-receipt-paper),
+  body:has(#thermal-receipt-paper),
+  body *:has(#thermal-receipt-paper) {
+    display: block !important;
+    position: static !important;
+    width: auto !important;
+    max-width: none !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
   }
 
-  #thermal-receipt-paper,
-  #thermal-receipt-paper * {
-    visibility: visible !important;
+  body:has(#thermal-receipt-paper) *:not(:has(#thermal-receipt-paper), #thermal-receipt-paper, #thermal-receipt-paper *) {
+    display: none !important;
   }
 
   #thermal-receipt-paper {
-    position: fixed !important;
-    left: 0 !important;
-    top: 0 !important;
     width: 80mm !important;
     max-width: 100% !important;
     margin: 0 !important;

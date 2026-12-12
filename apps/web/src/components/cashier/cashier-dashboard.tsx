@@ -4,16 +4,20 @@ import { AttendancePinModal } from './attendance-pin-modal';
 import { StockCheckSheet, useCashierOperationalInfo } from './stock-check-sheet';
 
 import { useCallback, useEffect, useState } from 'react';
-import type { StaffOrderDto } from 'shared';
+import type { PrintTicketsEvent, StaffOrderDto, StockReminderEvent } from 'shared';
 import { useStaffSession } from '@/components/auth/use-staff-session';
 import { Badge, Button, ConnectionBanner, cx, Logo, toast, Toaster, type BadgeTone } from '@/components/ui';
 import { ApiClientError } from '@/lib/api';
-import { COLUMNS, groupByColumn, todayWib, type ColumnId } from '@/lib/cashier-board';
+import { COLUMNS, groupByColumn, type ColumnId } from '@/lib/cashier-board';
+import { readAutoPrintPreference, writeAutoPrintPreference } from '@/lib/print-preference';
+import { printTicketTexts } from '@/lib/print-tickets';
 import { playNewOrderSound, readSoundPreference, unlockSound, writeSoundPreference } from '@/lib/notification-sound';
 import { CancelOrderSheet } from './cancel-order-sheet';
+import { MarkPaidSheet } from './mark-paid-sheet';
 import { OrderCard } from './order-card';
 import { ThermalReceiptModal } from './thermal-receipt';
-import { useCashierOrders, useOrderAction, type OrderAction, type OrderFilters } from './use-cashier-orders';
+import { useCashierOrders, useOrderAction, type OrderAction } from './use-cashier-orders';
+import { useWibClock } from './use-wib-clock';
 
 /** Lama sorotan kartu pesanan baru. */
 export const HIGHLIGHT_MS = 10_000;
@@ -55,25 +59,23 @@ const FIELD = 'min-h-11 rounded-control border-[1.5px] border-line-strong bg-sur
 /** Dashboard kasir realtime (FR-008, PRD 2.2.5). Hanya CASHIER & ADMIN. */
 export function CashierDashboard() {
   const session = useStaffSession(['CASHIER', 'ADMIN']);
-  const [filters, setFilters] = useState<OrderFilters>(() => ({ from: todayWib(), to: todayWib(), q: '' }));
+  const { today, hour: wibHour } = useWibClock();
+  // null = "hari ini": ikut berganti saat dashboard melewati tengah malam.
+  const [range, setRange] = useState<{ from: string; to: string } | null>(null);
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [tab, setTab] = useState<ColumnId>('new');
   const [soundOn, setSoundOn] = useState(true);
+  const [autoPrint, setAutoPrint] = useState(false);
   const [highlighted, setHighlighted] = useState<Set<string>>(new Set());
   const [cancelling, setCancelling] = useState<StaffOrderDto | null>(null);
   const [printingOrder, setPrintingOrder] = useState<StaffOrderDto | null>(null);
   const [stockSheetOpen, setStockSheetOpen] = useState(false);
   const [attendanceOpen, setAttendanceOpen] = useState(false);
-  const [dismissedStockHour, setDismissedStockHour] = useState<number | null>(null);
-  const [wibHour] = useState<number>(() =>
-    Number(
-      new Intl.DateTimeFormat('en-US', {
-        timeZone: 'Asia/Jakarta',
-        hour: '2-digit',
-        hour12: false,
-      }).format(new Date()),
-    ),
-  );
+  const [payingOrder, setPayingOrder] = useState<StaffOrderDto | null>(null);
+  const [dismissedStockSlot, setDismissedStockSlot] = useState<string | null>(null);
+  /** Pengingat yang dikirim server (jadwal atau tombol admin); tampil sampai ditutup kasir. */
+  const [serverReminder, setServerReminder] = useState<StockReminderEvent | null>(null);
   const operationalQuery = useCashierOperationalInfo(Boolean(session));
   const [actionError, setActionError] = useState<string | null>(null);
   const action = useOrderAction();
@@ -81,12 +83,16 @@ export function CashierDashboard() {
   useEffect(() => {
     // Preferensi dari localStorage hanya ada di browser; dibaca setelah mount agar render server = klien.
     const stored = readSoundPreference();
-    const timer = setTimeout(() => setSoundOn(stored), 0);
+    const storedAutoPrint = readAutoPrintPreference();
+    const timer = setTimeout(() => {
+      setSoundOn(stored);
+      setAutoPrint(storedAutoPrint);
+    }, 0);
     return () => clearTimeout(timer);
   }, []);
 
   useEffect(() => {
-    const timer = setTimeout(() => setFilters((f) => (f.q === search.trim() ? f : { ...f, q: search.trim() })), SEARCH_DEBOUNCE_MS);
+    const timer = setTimeout(() => setDebouncedSearch(search.trim()), SEARCH_DEBOUNCE_MS);
     return () => clearTimeout(timer);
   }, [search]);
 
@@ -104,8 +110,26 @@ export function CashierDashboard() {
     [soundOn],
   );
 
+  /** Cetak otomatis dari server (FR-024): tiket LAN ditangani agen/server, sisanya dicetak perangkat ini bila diaktifkan. */
+  const onPrintTickets = useCallback(
+    (event: PrintTicketsEvent) => {
+      if (event.trigger !== 'AUTO_PAID' && event.trigger !== 'AUTO_CONFIRMED') return;
+      const local = autoPrint ? event.tickets.filter((t) => t.type !== 'NETWORK_LAN') : [];
+      if (local.length > 0) printTicketTexts(local.map((t) => t.plainText));
+      const sent = local.length > 0 || event.tickets.some((t) => t.type === 'NETWORK_LAN');
+      // Agen cetak/printer tidak melapor balik, jadi jangan menyatakan tiket sudah tercetak.
+      toast(sent ? `Cek printer: tiket ${event.orderCode} diteruskan` : `Tiket ${event.orderCode} siap dicetak`);
+    },
+    [autoPrint],
+  );
+
   const ready = session.status === 'ready';
-  const { query, connected } = useCashierOrders(filters, { enabled: ready, onNewOrder });
+  const filters = { from: range?.from ?? today, to: range?.to ?? today, q: debouncedSearch };
+  const pickDate = (patch: { from: string } | { to: string }) => {
+    const next = { from: filters.from, to: filters.to, ...patch };
+    setRange(next.from === today && next.to === today ? null : next);
+  };
+  const { query, connected } = useCashierOrders(filters, { enabled: ready, onNewOrder, onPrintTickets, onStockReminder: setServerReminder });
 
   const run = (order: StaffOrderDto, act: OrderAction, after?: () => void) => {
     setActionError(null);
@@ -147,8 +171,16 @@ export function CashierDashboard() {
     });
   };
 
+  const toggleAutoPrint = () => {
+    writeAutoPrintPreference(!autoPrint);
+    setAutoPrint(!autoPrint);
+  };
+
   const totalOrders = query.data?.length ?? 0;
-  const isToday = filters.from === todayWib() && filters.to === todayWib();
+  const isToday = filters.from === today && filters.to === today;
+  const lowStockCount = operationalQuery.data?.lowStockItems.length ?? 0;
+  const isReminderHour = operationalQuery.data?.stockReminderHours.includes(wibHour) ?? false;
+  const stockSlot = `${today} ${wibHour}`;
 
   return (
     // Interaksi pertama mengizinkan audio (kebijakan autoplay browser).
@@ -189,6 +221,15 @@ export function CashierDashboard() {
             {soundOn ? 'Aktif' : 'Mati'}
           </span>
         </button>
+        <button
+          type="button"
+          aria-pressed={autoPrint}
+          aria-label={`Cetak otomatis di perangkat ini: ${autoPrint ? 'Aktif' : 'Mati'}`}
+          onClick={toggleAutoPrint}
+          className={HEADER_CHIP}
+        >
+          <span>Cetak otomatis: {autoPrint ? 'Aktif' : 'Mati'}</span>
+        </button>
         <span className={HEADER_CHIP}>
           <span
             aria-hidden="true"
@@ -227,7 +268,7 @@ export function CashierDashboard() {
             type="date"
             value={filters.from}
             max={filters.to}
-            onChange={(e) => e.target.value && setFilters((f) => ({ ...f, from: e.target.value }))}
+            onChange={(e) => e.target.value && pickDate({ from: e.target.value })}
             className={FIELD}
           />
         </label>
@@ -237,13 +278,13 @@ export function CashierDashboard() {
             type="date"
             value={filters.to}
             min={filters.from}
-            onChange={(e) => e.target.value && setFilters((f) => ({ ...f, to: e.target.value }))}
+            onChange={(e) => e.target.value && pickDate({ to: e.target.value })}
             className={FIELD}
           />
         </label>
         </div>
         {!isToday && (
-          <Button variant="secondary" onClick={() => setFilters((f) => ({ ...f, from: todayWib(), to: todayWib() }))}>
+          <Button variant="secondary" onClick={() => setRange(null)}>
             Hari ini
           </Button>
         )}
@@ -259,6 +300,44 @@ export function CashierDashboard() {
         >
           {actionError}
         </p>
+      )}
+
+      {/* Di bawah lg banner ikut alur halaman: kalau melayang, ia menimpa tombol di kartu pesanan. */}
+      {(serverReminder || ((isReminderHour || lowStockCount > 0) && dismissedStockSlot !== stockSlot)) && (
+        <div className="mx-4 mt-3 flex items-center gap-3 rounded-card border border-warning/40 bg-warning-soft px-4 py-3 text-xs text-warning sm:mx-6 lg:fixed lg:bottom-4 lg:left-4 lg:z-40 lg:m-0 lg:max-w-md lg:shadow-toast">
+          <div className="min-w-0 flex-1">
+            <p className="font-extrabold">
+              {isReminderHour
+                ? `Pengingat Cek Stok (${String(wibHour).padStart(2, '0')}:00 WIB)`
+                : serverReminder
+                  ? 'Pengingat Cek Stok'
+                  : `Stok Menipis (${lowStockCount} menu)`}
+            </p>
+            <p className="mt-0.5 text-ink">
+              {serverReminder
+                ? serverReminder.message
+                : lowStockCount === 0
+                ? 'Jadwal pengecekan stok harian aktif. Verifikasi ketersediaan menu.'
+                : isReminderHour
+                  ? `${lowStockCount} menu stok menipis atau habis. Pastikan status menu sesuai dapur.`
+                  : 'Ada menu yang menipis atau habis. Pastikan status menu sesuai dapur.'}
+            </p>
+          </div>
+          <Button type="button" variant="primary" onClick={() => setStockSheetOpen(true)}>
+            Cek
+          </Button>
+          <button
+            type="button"
+            onClick={() => {
+              setServerReminder(null);
+              setDismissedStockSlot(stockSlot);
+            }}
+            className="inline-flex size-11 shrink-0 items-center justify-center font-bold text-muted hover:text-ink"
+            aria-label="Tutup pengingat stok"
+          >
+            ✕
+          </button>
+        </div>
       )}
 
       {/* HP/tablet kecil: satu kolom per tab. Layar lebar: empat kolom. */}
@@ -319,7 +398,11 @@ export function CashierDashboard() {
                     highlighted={highlighted.has(order.id)}
                     busy={action.isPending && action.variables?.id === order.id}
                     onAdvance={(status) => run(order, { kind: 'status', status })}
-                    onMarkPaid={() => run(order, { kind: 'paid' })}
+                    onMarkPaid={() => {
+                      if (order.serviceMode !== 'SELF_PICKUP_PAGER') return run(order, { kind: 'paid' });
+                      setActionError(null);
+                      setPayingOrder(order);
+                    }}
                     onCancel={() => setCancelling(order)}
                     onPrint={() => setPrintingOrder(order)}
                   />
@@ -336,36 +419,20 @@ export function CashierDashboard() {
           onClose={() => setPrintingOrder(null)}
         />
       )}
-      {operationalQuery.data &&
-        (operationalQuery.data.stockReminderHours.includes(wibHour) ||
-          operationalQuery.data.lowStockItems.length > 0) &&
-        dismissedStockHour !== wibHour && (
-          <div className="fixed bottom-4 left-4 z-40 flex max-w-md items-center gap-3 rounded-card border border-warning/40 bg-warning-soft px-4 py-3 text-xs text-warning shadow-toast">
-            <div className="min-w-0 flex-1">
-              <p className="font-extrabold">Pengingat Cek Stok ({String(wibHour).padStart(2, '0')}:00 WIB)</p>
-              <p className="mt-0.5 text-ink">
-                {operationalQuery.data.lowStockItems.length > 0
-                  ? `${operationalQuery.data.lowStockItems.length} menu stok menipis atau habis. Pastikan status menu sesuai dapur.`
-                  : 'Jadwal pengecekan stok harian aktif. Verifikasi ketersediaan menu.'}
-              </p>
-            </div>
-            <Button type="button" variant="primary" onClick={() => setStockSheetOpen(true)}>
-              Cek
-            </Button>
-            <button
-              type="button"
-              onClick={() => setDismissedStockHour(wibHour)}
-              className="px-1.5 py-1 font-bold text-muted hover:text-ink"
-              aria-label="Tutup pengingat stok"
-            >
-              ✕
-            </button>
-          </div>
-        )}
       {stockSheetOpen && (
         <StockCheckSheet open={stockSheetOpen} onClose={() => setStockSheetOpen(false)} />
       )}
-      <AttendancePinModal open={attendanceOpen} onClose={() => setAttendanceOpen(false)} />
+      {/* Dipasang hanya saat dibuka agar PIN dan catatan tidak tertinggal untuk staf berikutnya. */}
+      {attendanceOpen && <AttendancePinModal open onClose={() => setAttendanceOpen(false)} />}
+      {payingOrder && (
+        <MarkPaidSheet
+          order={payingOrder}
+          busy={action.isPending && action.variables?.id === payingOrder.id}
+          error={actionError}
+          onClose={() => setPayingOrder(null)}
+          onConfirm={(pagerNumber) => run(payingOrder, { kind: 'paid', pagerNumber }, () => setPayingOrder(null))}
+        />
+      )}
 
       <CancelOrderSheet
         order={cancelling}
