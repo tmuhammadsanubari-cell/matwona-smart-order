@@ -63,6 +63,8 @@ Kolom **Terima dari** berisi hal yang harus siap sebelum task dimulai. Kolom **S
 
 ### FE1 — UI/UX Designer & Front-end Developer
 
+**Pembaruan 12 Desember 2026:** sumber status FE1 terbaru adalah [laporan regresi FE1](qa/2026-12-12-fe1-regression.md) dan bagian Progres FE1 di `BACKLOG.md`. Branch FE1 dikonsolidasikan ke `fajri`. QA A4 (sumber rekomendasi) dan F4 (instruksi pager) telah diperbaiki dan diuji lokal. Opsi QRIS checkout dikomentari sesuai arahan PM; deployment diserahkan ke BE. Tabel berikut menyimpan status pembagian awal, bukan hasil verifikasi terbaru.
+
 | ID | Task | Minggu | Terima dari | Serahkan ke | Kondisi sekarang |
 |----|------|:------:|-------------|-------------|------------------|
 | S2-06 | Landing page: lengkapi `metadata`, SEO, schema.org `Restaurant`, SSG/ISR | 9–10 | BE (menu publik sudah ada) | QA (Lighthouse S4-02) | **Sebagian.** Konten sudah ada; SEO & schema.org belum. |

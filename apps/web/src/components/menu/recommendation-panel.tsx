@@ -14,6 +14,7 @@ export interface RecommendationItem {
   price: number;
   imageUrl: string | null;
   reason: string;
+  source?: 'CART_ASSOCIATION' | 'POPULAR_NOW';
 }
 
 export interface RecommendationPanelProps {
@@ -36,13 +37,15 @@ function sessionId(tableToken: string): string {
   return created;
 }
 
-function recordEvent(outletId: string, tableToken: string, itemId: string, source: RecommendationPanelProps['source'], eventType: RecommendationEventItem['eventType']) {
-  void apiFetch('/public/recommendation-events', {
-    method: 'POST',
-    body: JSON.stringify({ outletId, sessionId: sessionId(tableToken), events: [{ menuItemId: itemId, source, eventType }] }),
-  }).catch(() => {
+async function recordEvent(outletId: string, tableToken: string, itemId: string, source: RecommendationPanelProps['source'], eventType: RecommendationEventItem['eventType']) {
+  try {
+    await apiFetch('/public/recommendation-events', {
+      method: 'POST',
+      body: JSON.stringify({ outletId, sessionId: sessionId(tableToken), events: [{ menuItemId: itemId, source, eventType }] }),
+    });
+  } catch {
     // Metrics must not interrupt ordering when the API is unavailable.
-  });
+  }
 }
 
 /** Fetches live recommendations and records the customer's impression, click, and add events. */
@@ -65,10 +68,11 @@ export function RecommendationPanel({ outletId, tableToken, currentItemIds, menu
   useEffect(() => {
     if (!enabled) return;
     for (const item of recommendations) {
-      const key = `${source}:${item.id}`;
+      const itemSource = item.source ?? source;
+      const key = `${itemSource}:${item.id}`;
       if (seen.current.has(key)) continue;
       seen.current.add(key);
-      recordEvent(outletId, tableToken, item.id, source, 'IMPRESSION');
+      recordEvent(outletId, tableToken, item.id, itemSource, 'IMPRESSION');
     }
   }, [enabled, recommendations, outletId, tableToken, source]);
 
@@ -96,10 +100,11 @@ export function RecommendationPanel({ outletId, tableToken, currentItemIds, menu
               aria-label={`Tambah rekomendasi ${item.name}`}
               className="min-h-11 rounded-control border border-primary bg-surface px-2 text-xs font-extrabold text-primary"
               onClick={() => {
-                recordEvent(outletId, tableToken, item.id, source, 'CLICK');
+                const itemSource = item.source ?? source;
+                recordEvent(outletId, tableToken, item.id, itemSource, 'CLICK');
                 const latest = menuItems.get(item.id)!;
                 add({ menuItemId: item.id, name: latest.name, unitPrice: latest.price, fromRecommendation: true }, 1);
-                recordEvent(outletId, tableToken, item.id, source, 'ADD_TO_CART');
+                recordEvent(outletId, tableToken, item.id, itemSource, 'ADD_TO_CART');
               }}
             >
               + Tambah

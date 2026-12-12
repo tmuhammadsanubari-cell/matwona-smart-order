@@ -16,6 +16,7 @@ import type {
   SplitPrintTicket,
 } from 'shared';
 import { AppException } from '../../common/app.exception.js';
+import { formatWibTicketTime } from '../../common/wib.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { RealtimeService } from '../realtime/realtime.service.js';
 import { orderInclude, type OrderWithItems } from './order.mapper.js';
@@ -106,11 +107,19 @@ export class PrintService {
 
     const useAgent = mode === 'agent' || (mode === 'auto' && process.env.PRINT_DISPATCH_MODE === 'agent');
 
-    if (useAgent && this.realtime) {
-      const printable = targets.map(withEscPosBase64);
+    const validLanTargets = targets.filter(
+      (ticket) => ticket.type === 'NETWORK_LAN' && !validateLanTarget(ticket.host, ticket.port),
+    );
+    const connectedAgents =
+      useAgent && validLanTargets.length > 0 && this.realtime
+        ? await this.realtime.countPrintAgents(outletId)
+        : 0;
+
+    if (useAgent && validLanTargets.length > 0 && this.realtime && connectedAgents > 0) {
+      const printable = validLanTargets.map(withEscPosBase64);
       this.realtime.printTickets(outletId, {
         orderId,
-        orderCode: targets[0]!.orderCode,
+        orderCode: validLanTargets[0]!.orderCode,
         trigger: 'MANUAL',
         tickets: printable,
         triggeredAt: new Date().toISOString(),
@@ -143,14 +152,26 @@ export class PrintService {
         continue;
       }
 
-      if (useAgent && this.realtime) {
+      if (useAgent) {
+        if (connectedAgents <= 0) {
+          results.push({
+            stationId: ticket.stationId,
+            stationName: ticket.stationName,
+            type: ticket.type,
+            success: false,
+            dispatchedVia: 'PRINT_AGENT',
+            message:
+              'Tidak ada agen cetak lokal yang tersambung untuk outlet ini. Pastikan tools/print-agent berjalan atau pilih cetak langsung LAN/browser.',
+          });
+          continue;
+        }
         results.push({
           stationId: ticket.stationId,
           stationName: ticket.stationName,
           type: ticket.type,
           success: true,
           dispatchedVia: 'PRINT_AGENT',
-          message: `Tiket dikirim ke agen cetak lokal (${ticket.host}:${ticket.port ?? PRINTER_LAN_PORT}).`,
+          message: `Tiket dikirim ke ${connectedAgents} agen cetak lokal (${ticket.host}:${ticket.port ?? PRINTER_LAN_PORT}).`,
         });
         continue;
       }
@@ -190,6 +211,15 @@ export class PrintService {
         tickets: printable,
         triggeredAt: new Date().toISOString(),
       });
+
+      if (process.env.PRINT_DISPATCH_MODE === 'agent' && tickets.some((t) => t.type === 'NETWORK_LAN')) {
+        const agents = this.realtime ? await this.realtime.countPrintAgents(outletId) : 0;
+        if (agents === 0) {
+          this.logger.warn(
+            `Auto-print ${tickets[0]!.orderCode}: tidak ada agen cetak lokal tersambung untuk station LAN.`,
+          );
+        }
+      }
 
       if (process.env.PRINT_AUTO_DIRECT_LAN === 'true') {
         for (const ticket of tickets) {
@@ -274,15 +304,27 @@ export class PrintService {
         SEPARATOR,
         `Merek : ${station.brand ?? 'Generic ESC/POS'}`,
         `Host  : ${station.host}:${effectivePort}`,
-        `Waktu : ${new Date().toLocaleString('id-ID')}`,
+        `Waktu : ${formatWibTicketTime(new Date())}`,
         DASHES,
         'Printer LAN terhubung dengan baik.',
         SEPARATOR,
       ].join('\n'),
     };
 
-    if (process.env.PRINT_DISPATCH_MODE === 'agent' && this.realtime) {
-      this.realtime.printTickets(outletId, {
+    if (process.env.PRINT_DISPATCH_MODE === 'agent') {
+      const connectedAgents = this.realtime ? await this.realtime.countPrintAgents(outletId) : 0;
+      if (connectedAgents <= 0) {
+        return {
+          stationId: station.id,
+          stationName: station.name,
+          type: station.type,
+          success: false,
+          dispatchedVia: 'PRINT_AGENT',
+          message:
+            'Tidak ada agen cetak lokal yang tersambung untuk outlet ini. Jalankan tools/print-agent terlebih dahulu.',
+        };
+      }
+      this.realtime!.printTickets(outletId, {
         orderId: 'test',
         orderCode: 'TEST-PRINTER',
         trigger: 'TEST',
@@ -295,7 +337,7 @@ export class PrintService {
         type: station.type,
         success: true,
         dispatchedVia: 'PRINT_AGENT',
-        message: `Tiket tes dikirim ke agen cetak lokal (${station.host}:${effectivePort}).`,
+        message: `Tiket tes dikirim ke ${connectedAgents} agen cetak lokal (${station.host}:${effectivePort}).`,
       };
     }
 
@@ -373,9 +415,10 @@ export function buildSplitTickets(
   const stationById = new Map(stations.map((s) => [s.id, s]));
   const tableLabel = order.table?.label ?? '-';
   const pagerNumber = order.pagerNumber ?? null;
-  const timeStr = new Date(order.createdAt).toLocaleString('id-ID');
+  const timeStr = formatWibTicketTime(new Date(order.createdAt));
 
   const cashierStation = stationById.get('cashier') ?? DEFAULT_PRINTER_STATIONS[0]!;
+  const cashierActive = cashierStation.isActive !== false;
   const mappedItems = order.items.map((it) => ({
     name: it.itemNameSnapshot,
     quantity: it.quantity,
@@ -417,9 +460,9 @@ export function buildSplitTickets(
     {
       stationId: cashierStation.id,
       stationName: cashierStation.name,
-      type: cashierStation.type,
-      host: cashierStation.host,
-      port: cashierStation.port,
+      type: cashierActive ? cashierStation.type : 'BROWSER',
+      host: cashierActive ? cashierStation.host : undefined,
+      port: cashierActive ? cashierStation.port : undefined,
       orderCode: order.orderCode,
       table: tableLabel,
       ...(pagerNumber !== null ? { pagerNumber } : {}),
@@ -433,10 +476,15 @@ export function buildSplitTickets(
       totalAmount: order.totalAmount,
       items: mappedItems.map(({ stationId: _s, ...rest }) => rest),
       plainText: cashierLines.join('\n'),
+      ...(!cashierActive
+        ? { warning: `Stasiun ${cashierStation.name} sedang nonaktif; struk kasir dialihkan ke cetak browser.` }
+        : {}),
     },
   ];
 
-  // Kelompokkan item ke masing-masing station non-kasir (Kitchen, Bar, dll.)
+  // Kelompokkan item ke masing-masing station non-kasir (Kitchen, Bar, dll.).
+  // Bila sebuah station nonaktif, item dialihkan ke station persiapan aktif atau tiket cadangan agar tidak hilang (#139).
+  type StationItem = (typeof mappedItems)[number] & { reroutedFromName?: string };
   const byStation = new Map<string, typeof mappedItems>();
   for (const item of mappedItems) {
     if (item.stationId === 'cashier') continue;
@@ -445,6 +493,34 @@ export function buildSplitTickets(
     byStation.set(item.stationId, list);
   }
 
+  const kitchenCfg = stationById.get('kitchen');
+  const activeFallbackStation: PrinterStationConfig | undefined =
+    kitchenCfg?.isActive ? kitchenCfg : stations.find((s) => s.id !== 'cashier' && s.isActive);
+
+  const fallbackPrepStation: PrinterStationConfig = {
+    id: 'fallback-prep',
+    name: 'Cadangan (Stasiun Nonaktif)',
+    type: cashierActive && cashierStation.type === 'NETWORK_LAN' ? 'NETWORK_LAN' : 'BROWSER',
+    host: cashierActive && cashierStation.type === 'NETWORK_LAN' ? cashierStation.host : undefined,
+    port: cashierActive && cashierStation.type === 'NETWORK_LAN' ? cashierStation.port : undefined,
+    isActive: true,
+  };
+
+  const resolvedBuckets = new Map<
+    string,
+    { station: PrinterStationConfig; items: StationItem[]; reroutedFrom: Set<string> }
+  >();
+
+  const pushToBucket = (station: PrinterStationConfig, items: StationItem[], reroutedSource?: string) => {
+    let bucket = resolvedBuckets.get(station.id);
+    if (!bucket) {
+      bucket = { station, items: [], reroutedFrom: new Set<string>() };
+      resolvedBuckets.set(station.id, bucket);
+    }
+    bucket.items.push(...items);
+    if (reroutedSource) bucket.reroutedFrom.add(reroutedSource);
+  };
+
   for (const [stId, stationItems] of byStation.entries()) {
     const stationCfg = stationById.get(stId) ?? {
       id: stId,
@@ -452,11 +528,30 @@ export function buildSplitTickets(
       type: 'BROWSER' as const,
       isActive: true,
     };
-    if (!stationCfg.isActive) continue;
+
+    if (stationCfg.isActive) {
+      pushToBucket(stationCfg, stationItems);
+    } else {
+      const targetStation = activeFallbackStation ?? fallbackPrepStation;
+      const taggedItems: StationItem[] = stationItems.map((it) => ({
+        ...it,
+        reroutedFromName: stationCfg.name,
+      }));
+      pushToBucket(targetStation, taggedItems, stationCfg.name);
+    }
+  }
+
+  for (const { station: stationCfg, items: stationItems, reroutedFrom } of resolvedBuckets.values()) {
+    const reroutedList = [...reroutedFrom];
+    const warning =
+      reroutedList.length > 0
+        ? `Stasiun ${reroutedList.join(', ')} sedang nonaktif; item dialihkan ke ${stationCfg.name}.`
+        : undefined;
 
     const prepLines = [
       SEPARATOR,
       `  [TIKET ${stationCfg.name.toUpperCase()}]`,
+      ...(reroutedList.length > 0 ? [`*** ALIHAN STASIUN NONAKTIF: ${reroutedList.join(', ').toUpperCase()} ***`] : []),
       SEPARATOR,
       `MEJA   : ${tableLabel}   (${order.customerName})`,
       ...(pagerNumber ? [`PAGER  : ${pagerNumber}`] : []),
@@ -465,6 +560,7 @@ export function buildSplitTickets(
       DASHES,
       ...stationItems.flatMap((it) => [
         `${it.quantity}x ${it.name.toUpperCase()}`,
+        ...(it.reroutedFromName ? [`   [Asal: ${it.reroutedFromName} - nonaktif]`] : []),
         ...(it.note ? [`   >> CATATAN: ${it.note}`] : []),
       ]),
       SEPARATOR,
@@ -484,8 +580,9 @@ export function buildSplitTickets(
       paymentMethod: order.paymentMethod,
       paymentStatus: order.paymentStatus,
       serviceMode,
-      items: stationItems.map(({ stationId: _s, ...rest }) => rest),
+      items: stationItems.map(({ stationId: _s, reroutedFromName: _r, ...rest }) => rest),
       plainText: prepLines.join('\n'),
+      ...(warning ? { warning } : {}),
     });
   }
 

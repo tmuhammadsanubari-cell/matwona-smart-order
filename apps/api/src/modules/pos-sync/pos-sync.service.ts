@@ -38,6 +38,42 @@ import {
 export type DiffProduct = PosSyncDiffRow;
 export type PreviewResult = PosSyncPreviewDto;
 
+type MatchableMenuItem = {
+  id: string;
+  name: string;
+  sku?: string | null;
+  olseraProductId?: string | null;
+  isArchived?: boolean;
+};
+
+/**
+ * Bangun indeks pencocokan item menu yang seragam untuk previewProducts, applyProducts,
+ * dan importTransactions (#137, #138). Item aktif selalu menang bila nama sama dengan item terarsip.
+ */
+function indexMenuItems<T extends MatchableMenuItem>(items: T[]) {
+  const byOlsera = new Map<string, T>();
+  const bySku = new Map<string, T>();
+  const byName = new Map<string, T>();
+  const ordered = [...items].sort((a, b) => Number(Boolean(b.isArchived)) - Number(Boolean(a.isArchived)));
+  for (const item of ordered) {
+    byName.set(item.name.trim().toLowerCase(), item);
+    if (item.sku) bySku.set(item.sku, item);
+    if (item.olseraProductId) byOlsera.set(item.olseraProductId, item);
+  }
+  return { byOlsera, bySku, byName };
+}
+
+function findMatchingMenuItem<T extends MatchableMenuItem>(
+  index: { byOlsera: Map<string, T>; bySku: Map<string, T>; byName: Map<string, T> },
+  lookup: { externalId?: string; sku?: string; name: string },
+): T | undefined {
+  return (
+    (lookup.externalId ? index.byOlsera.get(lookup.externalId) : undefined) ??
+    (lookup.sku ? index.bySku.get(lookup.sku) : undefined) ??
+    index.byName.get(lookup.name.trim().toLowerCase())
+  );
+}
+
 /** Hitung field yang benar-benar berubah bila `next` diterapkan; field `undefined` tidak ditimpa. */
 function diffProduct(
   current: {
@@ -45,6 +81,7 @@ function diffProduct(
     price: number;
     stock: number | null;
     isAvailable: boolean;
+    isArchived?: boolean;
     variantGroup?: string | null;
     variantLabel?: string | null;
     spiceLevel?: string | null;
@@ -57,8 +94,9 @@ function diffProduct(
   if (next.stock !== undefined && next.stock !== current.stock) {
     changes.push({ field: 'stock', from: current.stock, to: next.stock });
   }
-  if (next.isActive !== undefined && next.isActive !== current.isAvailable) {
-    changes.push({ field: 'availability', from: current.isAvailable, to: next.isActive });
+  const nextAvailable = next.isActive !== undefined ? next.isActive : current.isArchived ? true : undefined;
+  if (nextAvailable !== undefined && nextAvailable !== current.isAvailable) {
+    changes.push({ field: 'availability', from: current.isAvailable, to: nextAvailable });
   }
   if (next.variantGroup !== undefined && (current.variantGroup ?? null) !== next.variantGroup) {
     changes.push({ field: 'variantGroup', from: current.variantGroup ?? null, to: next.variantGroup });
@@ -136,26 +174,24 @@ export class PosSyncService {
       columnMapping: effectiveMapping,
     });
 
+    // Ambil seluruh item (aktif & terarsip) agar aturan pencocokan sama persis dengan applyProducts (#138).
     const existingItems = await this.prisma.menuItem.findMany({
-      where: { outletId, isArchived: false },
+      where: { outletId },
       include: { category: true },
     });
 
-    const itemBySku = new Map(existingItems.filter((i) => i.sku).map((i) => [i.sku!, i]));
-    const itemByOlsera = new Map(existingItems.filter((i) => i.olseraProductId).map((i) => [i.olseraProductId!, i]));
-    const itemByName = new Map(existingItems.map((i) => [i.name.trim().toLowerCase(), i]));
+    const itemIndex = indexMenuItems(existingItems);
     const matchedIds = new Set<string>();
 
     const diff: PosSyncDiffRow[] = [];
     let newCount = 0;
     let changedCount = 0;
     let unchangedCount = 0;
+    let reactivatedCount = 0;
+    const reactivatedNames: string[] = [];
 
     for (const item of pullResult.items) {
-      const match =
-        (item.externalId && itemByOlsera.get(item.externalId)) ||
-        (item.sku && itemBySku.get(item.sku)) ||
-        itemByName.get(item.name.trim().toLowerCase());
+      const match = findMatchingMenuItem(itemIndex, item);
 
       if (!match) {
         newCount++;
@@ -171,9 +207,15 @@ export class PosSyncService {
         });
       } else {
         matchedIds.add(match.id);
+        const willUnarchive = Boolean(match.isArchived);
         const changes = diffProduct(match, item);
-        if (changes.length > 0) changedCount++;
+        const isChanged = willUnarchive || changes.length > 0;
+        if (isChanged) changedCount++;
         else unchangedCount++;
+        if (willUnarchive) {
+          reactivatedCount++;
+          reactivatedNames.push(item.name);
+        }
         diff.push({
           name: item.name,
           // Kategori item lama tetap mengikuti buku menu Smart Order (PRD 2.2.10).
@@ -182,7 +224,8 @@ export class PosSyncService {
           ...(item.variantGroup !== undefined ? { variantGroup: item.variantGroup } : {}),
           ...(item.variantLabel !== undefined ? { variantLabel: item.variantLabel } : {}),
           ...(item.spiceLevel !== undefined ? { spiceLevel: item.spiceLevel } : {}),
-          status: changes.length > 0 ? 'changed' : 'unchanged',
+          status: isChanged ? 'changed' : 'unchanged',
+          ...(willUnarchive ? { willUnarchive: true } : {}),
           oldPrice: match.price,
           newPrice: item.price,
           ...(changes.length > 0 ? { changes } : {}),
@@ -192,7 +235,7 @@ export class PosSyncService {
 
     // PRD 2.2.10: item aktif di Smart Order yang tidak ada di file tidak dihapus, ditandai untuk ditinjau.
     const missingItems: PosSyncMissingItem[] = existingItems
-      .filter((i) => !matchedIds.has(i.id))
+      .filter((i) => !i.isArchived && !matchedIds.has(i.id))
       .map((i) => ({
         id: i.id,
         name: i.name,
@@ -200,10 +243,20 @@ export class PosSyncService {
         categoryName: i.category?.name ?? 'Umum',
       }));
 
+    const warnings = [...(pullResult.warnings ?? [])];
+    if (reactivatedCount > 0) {
+      const sample = reactivatedNames.slice(0, 5).join(', ');
+      const extra = reactivatedNames.length > 5 ? `, dan ${reactivatedNames.length - 5} lainnya` : '';
+      warnings.push(
+        `${reactivatedCount} produk cocok dengan menu terarsip dan akan diaktifkan kembali saat diterapkan: ${sample}${extra}.`,
+      );
+    }
+
     const summary = {
       newCount,
       changedCount,
       unchangedCount,
+      reactivatedCount,
       missingCount: missingItems.length,
       errorCount: pullResult.errors.length,
     };
@@ -236,7 +289,7 @@ export class PosSyncService {
       diff,
       missingItems,
       errors: pullResult.errors,
-      warnings: pullResult.warnings ?? [],
+      warnings,
     };
   }
 
@@ -257,6 +310,7 @@ export class PosSyncService {
 
     let createdCount = 0;
     let updatedCount = 0;
+    let reactivatedCount = 0;
 
     await this.prisma.$transaction(async (tx) => {
       // Preload kategori & menu sekali saja (hindari N+1 findFirst; target PRD: 500 baris ≤ 10 detik).
@@ -266,9 +320,7 @@ export class PosSyncService {
       ]);
 
       const catMap = new Map(existingCategories.map((c) => [c.name.trim().toLowerCase(), c]));
-      const byOlsera = new Map(existingItems.filter((i) => i.olseraProductId).map((i) => [i.olseraProductId!, i]));
-      const bySku = new Map(existingItems.filter((i) => i.sku).map((i) => [i.sku!, i]));
-      const byName = new Map(existingItems.map((i) => [i.name.trim().toLowerCase(), i]));
+      const itemIndex = indexMenuItems(existingItems);
 
       let sortOrderCounter = existingCategories.length;
       const ensureCategory = async (name: string) => {
@@ -286,12 +338,12 @@ export class PosSyncService {
       const syncedAt = new Date();
       for (const item of items) {
         const lowerName = item.name.trim().toLowerCase();
-        const existingItem =
-          (item.externalId ? byOlsera.get(item.externalId) : undefined) ??
-          (item.sku ? bySku.get(item.sku) : undefined) ??
-          byName.get(lowerName);
+        const existingItem = findMatchingMenuItem(itemIndex, item);
 
         if (existingItem) {
+          const willUnarchive = Boolean(existingItem.isArchived);
+          const nextAvailable =
+            item.isActive !== undefined ? item.isActive : willUnarchive ? true : existingItem.isAvailable;
           const updated = await tx.menuItem.update({
             where: { id: existingItem.id },
             data: {
@@ -299,7 +351,8 @@ export class PosSyncService {
               // categoryId dipertahankan agar susunan buku menu Smart Order tidak rusak (PRD 2.2.10).
               price: item.price,
               stock: item.stock !== undefined ? item.stock : existingItem.stock,
-              isAvailable: item.isActive !== undefined ? item.isActive : existingItem.isAvailable,
+              isAvailable: nextAvailable,
+              isArchived: false,
               olseraProductId: item.externalId || existingItem.olseraProductId,
               sku: item.sku || existingItem.sku,
               ...(item.variantGroup !== undefined ? { variantGroup: item.variantGroup } : {}),
@@ -308,10 +361,11 @@ export class PosSyncService {
               lastSyncedAt: syncedAt,
             },
           });
-          const merged = updated ?? existingItem;
-          byName.set(lowerName, merged);
-          if (merged.sku) bySku.set(merged.sku, merged);
-          if (merged.olseraProductId) byOlsera.set(merged.olseraProductId, merged);
+          const merged = { ...(updated ?? existingItem), isArchived: false };
+          itemIndex.byName.set(lowerName, merged);
+          if (merged.sku) itemIndex.bySku.set(merged.sku, merged);
+          if (merged.olseraProductId) itemIndex.byOlsera.set(merged.olseraProductId, merged);
+          if (willUnarchive) reactivatedCount++;
           updatedCount++;
         } else {
           const cat = await ensureCategory(item.categoryName?.trim() || 'Umum');
@@ -332,9 +386,9 @@ export class PosSyncService {
             },
           });
           if (created) {
-            byName.set(lowerName, created);
-            if (created.sku) bySku.set(created.sku, created);
-            if (created.olseraProductId) byOlsera.set(created.olseraProductId, created);
+            itemIndex.byName.set(lowerName, created);
+            if (created.sku) itemIndex.bySku.set(created.sku, created);
+            if (created.olseraProductId) itemIndex.byOlsera.set(created.olseraProductId, created);
           }
           createdCount++;
         }
@@ -350,7 +404,7 @@ export class PosSyncService {
     });
 
     await this.publicMenu.invalidate(outletId);
-    return { applied: items.length, createdCount, updatedCount };
+    return { applied: items.length, createdCount, updatedCount, reactivatedCount };
   }
 
   async exportTransactions(outletId: string, fromDate?: string, toDate?: string, userId?: string) {
@@ -541,7 +595,7 @@ export class PosSyncService {
     const [existingItems, existingOrderRows] = await Promise.all([
       this.prisma.menuItem.findMany({
         where: { outletId },
-        select: { id: true, name: true, sku: true, olseraProductId: true, price: true },
+        select: { id: true, name: true, sku: true, olseraProductId: true, price: true, isArchived: true },
       }),
       refs.length > 0
         ? this.prisma.order.findMany({
@@ -552,9 +606,7 @@ export class PosSyncService {
     ]);
 
     const existingRefs = new Set(existingOrderRows.map((o) => o.externalRef).filter(Boolean));
-    const itemByOlsera = new Map(existingItems.filter((i) => i.olseraProductId).map((i) => [i.olseraProductId!, i]));
-    const itemBySku = new Map(existingItems.filter((i) => i.sku).map((i) => [i.sku!, i]));
-    const itemByName = new Map(existingItems.map((i) => [i.name.trim().toLowerCase(), i]));
+    const itemIndex = indexMenuItems(existingItems);
 
     let defaultCategory = await this.prisma.category.findFirst({
       where: { outletId },
@@ -608,12 +660,14 @@ export class PosSyncService {
       let discountAmount = 0;
 
       for (const line of tx.lines) {
-        let menuItem =
-          (line.externalProductId && itemByOlsera.get(line.externalProductId)) ||
-          (line.sku && itemBySku.get(line.sku)) ||
-          itemByName.get(line.name.trim().toLowerCase());
+        let menuItem = findMatchingMenuItem(itemIndex, {
+          externalId: line.externalProductId,
+          sku: line.sku,
+          name: line.name,
+        });
 
         if (!menuItem) {
+          // Item tak dikenal dari riwayat transaksi dibuat terarsip & nonaktif agar tidak muncul/dipesan pelanggan (#137).
           menuItem = await this.prisma.menuItem.create({
             data: {
               outletId,
@@ -622,13 +676,14 @@ export class PosSyncService {
               sku: line.sku,
               olseraProductId: line.externalProductId,
               price: line.unitPrice,
-              isAvailable: true,
+              isAvailable: false,
+              isArchived: true,
             },
-            select: { id: true, name: true, sku: true, olseraProductId: true, price: true },
+            select: { id: true, name: true, sku: true, olseraProductId: true, price: true, isArchived: true },
           });
-          itemByName.set(menuItem.name.trim().toLowerCase(), menuItem);
-          if (menuItem.sku) itemBySku.set(menuItem.sku, menuItem);
-          if (menuItem.olseraProductId) itemByOlsera.set(menuItem.olseraProductId, menuItem);
+          itemIndex.byName.set(menuItem.name.trim().toLowerCase(), menuItem);
+          if (menuItem.sku) itemIndex.bySku.set(menuItem.sku, menuItem);
+          if (menuItem.olseraProductId) itemIndex.byOlsera.set(menuItem.olseraProductId, menuItem);
         }
 
         const lineTotal = line.unitPrice * line.quantity - line.discountAmount;
@@ -684,6 +739,10 @@ export class PosSyncService {
         errors: pullResult.errors.length > 0 ? JSON.parse(JSON.stringify(pullResult.errors)) : undefined,
       },
     });
+
+    if (importedCount > 0) {
+      await this.publicMenu.invalidate(outletId);
+    }
 
     return {
       importedCount,

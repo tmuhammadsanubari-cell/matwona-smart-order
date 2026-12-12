@@ -26,6 +26,8 @@ export interface PromoDto {
   endsOn: Date;
   isActive: boolean;
   itemCount: number;
+  /** Menu terkait (kosong = semua menu); hanya diisi oleh `list` untuk form ubah promo. */
+  menuItemIds?: string[];
   createdAt: Date;
 }
 
@@ -38,6 +40,7 @@ export class PromosService {
       where: { outletId },
       include: {
         _count: { select: { items: true } },
+        items: { select: { menuItemId: true } },
       },
       orderBy: { createdAt: 'desc' },
     });
@@ -57,6 +60,7 @@ export class PromosService {
       endsOn: p.endsOn,
       isActive: p.isActive,
       itemCount: p._count.items,
+      menuItemIds: p.items.map((i) => i.menuItemId),
       createdAt: p.createdAt,
     }));
   }

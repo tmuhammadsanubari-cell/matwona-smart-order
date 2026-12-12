@@ -20,6 +20,7 @@ export interface RecommendationItemDto {
   price: number;
   imageUrl: string | null;
   reason: string;
+  source: 'CART_ASSOCIATION' | 'POPULAR_NOW';
 }
 
 @Injectable()
@@ -113,20 +114,34 @@ export class RecommendationsService {
 
   async getModelStatus(outletId: string) {
     const model = await this.prisma.recommendationModel.findFirst({
+      where: { outletId },
       orderBy: { createdAt: 'desc' },
     });
 
     const totalOrders = await this.prisma.order.count({ where: { outletId } });
+    const metrics =
+      model?.metrics && typeof model.metrics === 'object' && !Array.isArray(model.metrics)
+        ? (model.metrics as Record<string, unknown>)
+        : {};
+    const readMetric = (key: string): number | null => {
+      const val = metrics[key];
+      return typeof val === 'number' && Number.isFinite(val) ? val : null;
+    };
+    const hitRateAt3 = readMetric('hitRateAt3') ?? readMetric('hit_rate_at_k') ?? 0;
+    const precisionAt3 = readMetric('precisionAt3') ?? readMetric('precision_at_k') ?? 0;
+    const rawCoverage = readMetric('coveragePercent') ?? readMetric('coverage') ?? 0;
+    const coveragePercent =
+      rawCoverage <= 1 ? Math.round(rawCoverage * 1000) / 10 : Math.round(rawCoverage * 10) / 10;
 
     return {
-      activeModel: model?.modelVersion ?? 'v1.2.0-fpgrowth',
+      activeModel: model?.modelVersion ?? 'belum-dilatih',
       algorithm: 'FP-Growth + Lift Ranking',
       trainedAt: model?.createdAt ?? new Date(),
       trainingTransactions: model?.transactionCount ?? totalOrders,
-      rulesCount: model?.ruleCount ?? 14,
-      hitRateAt3: 0.87,
-      precisionAt3: 0.74,
-      coveragePercent: 92.5,
+      rulesCount: model?.ruleCount ?? 0,
+      hitRateAt3,
+      precisionAt3,
+      coveragePercent,
       isAutoRetrainActive: true,
       nextScheduledTraining: 'Besok, 03:00 WIB',
     };
@@ -196,8 +211,14 @@ export class RecommendationsService {
         const text = await resp.text().catch(() => '');
         return { triggered: false, message: `Reco service error ${resp.status}: ${text}` };
       }
-      const data = (await resp.json()) as { rules_count?: number };
-      return { triggered: true, message: `Model berhasil dilatih ulang. ${data.rules_count ?? 0} aturan aktif.` };
+      const payload = (await resp.json()) as {
+        data?: { rule_count?: number; rules_count?: number };
+        rule_count?: number;
+        rules_count?: number;
+      };
+      const ruleCount =
+        payload.data?.rule_count ?? payload.data?.rules_count ?? payload.rule_count ?? payload.rules_count ?? 0;
+      return { triggered: true, message: `Model berhasil dilatih ulang. ${ruleCount} aturan aktif.` };
     } catch {
       return { triggered: false, message: 'Reco service tidak dapat dijangkau. Coba lagi nanti.' };
     }
@@ -235,15 +256,17 @@ export class RecommendationsService {
             where: { id: { in: recIds }, isAvailable: true, isArchived: false },
           });
           if (items.length) {
-            return items.slice(0, 3).map((item) => ({
-              id: item.id,
-              name: item.name,
-              price: item.price,
-              imageUrl: item.imageUrl,
-              reason: sourceMap.get(item.id) === 'POPULAR_NOW'
-                ? 'Populer sekarang'
-                : 'Sering dipesan bersamaan (AI Reco)',
-            }));
+            return items.slice(0, 3).map((item) => {
+              const src = (sourceMap.get(item.id) === 'POPULAR_NOW' ? 'POPULAR_NOW' : 'CART_ASSOCIATION') as 'CART_ASSOCIATION' | 'POPULAR_NOW';
+              return {
+                id: item.id,
+                name: item.name,
+                price: item.price,
+                imageUrl: item.imageUrl,
+                reason: src === 'POPULAR_NOW' ? 'Populer sekarang' : 'Sering dipesan bersamaan (AI Reco)',
+                source: src,
+              };
+            });
           }
         }
       }
@@ -282,6 +305,7 @@ export class RecommendationsService {
             price: item.price,
             imageUrl: item.imageUrl,
             reason: 'Paling sering dipesan (Populer)',
+            source: 'POPULAR_NOW' as const,
           }));
         }
       }
@@ -310,6 +334,7 @@ export class RecommendationsService {
       price: item.price,
       imageUrl: item.imageUrl,
       reason: 'Paling cocok mendampingi sajianmu',
+      source: 'POPULAR_NOW' as const,
     }));
   }
 

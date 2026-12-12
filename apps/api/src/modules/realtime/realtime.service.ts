@@ -50,6 +50,22 @@ export class RealtimeService {
     this.emit(socketRoom.cashier(outletId), SocketEvent.PRINT_TICKETS, payload);
   }
 
+  /** Hitung jumlah agen cetak lokal (`tools/print-agent`) yang sedang tersambung ke outlet ini (#139). */
+  async countPrintAgents(outletId: string): Promise<number> {
+    if (!this.server) return 0;
+    const room = socketRoom.printAgent(outletId);
+    try {
+      if (typeof this.server.in === 'function') {
+        const sockets = await this.server.in(room).fetchSockets();
+        return sockets.length;
+      }
+      return this.server.adapter?.rooms?.get(room)?.size ?? 0;
+    } catch (error) {
+      this.logger.warn(`Gagal memeriksa agen cetak di ${room}: ${(error as Error)?.message ?? error}`);
+      return 0;
+    }
+  }
+
   private emit(room: string, event: SocketEvent, payload: unknown) {
     if (!this.server) return;
     try {

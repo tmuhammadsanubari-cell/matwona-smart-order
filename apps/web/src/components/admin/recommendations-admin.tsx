@@ -1,8 +1,15 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { Badge, Button, Card } from '@/components/ui';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
+import type { RecommendationPerformanceResult } from 'shared';
+import { Button, Card, cx } from '@/components/ui';
+import { ApiClientError } from '@/lib/api';
+import { shiftYmd, todayWib } from '@/lib/cashier-board';
 import { staffFetch } from '@/lib/staff-api';
+import { formatNumber, formatPercent, StatTile } from './analytics-charts';
+import { Section } from './analytics-section';
+import { AdminNotice, type Notice } from './admin-notice';
 
 interface Rule {
   id: string;
@@ -11,7 +18,6 @@ interface Rule {
   support: number;
   confidence: number;
   lift: number;
-  category: string;
 }
 
 interface ModelStatus {
@@ -23,243 +29,185 @@ interface ModelStatus {
   hitRateAt3: number;
   precisionAt3: number;
   coveragePercent: number;
-  isAutoRetrainActive: boolean;
-  nextScheduledTraining: string;
 }
 
-interface PerformanceStats {
-  periodDays: number;
-  impressions: number;
-  addToCarts: number;
-  ctr: number;
+interface SourceStats {
   cartAssocImpressions: number;
   popularImpressions: number;
   topAddedItems: Array<{ name: string; count: number }>;
 }
 
-const PERIOD_OPTIONS = [
-  { label: '7 Hari', value: 7 },
-  { label: '30 Hari', value: 30 },
-];
+const PERIODS = [7, 30] as const;
 
+const trainedAtFormat = new Intl.DateTimeFormat('id-ID', {
+  timeZone: 'Asia/Jakarta',
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+});
+
+/** Rekomendasi AI: status model, aturan asosiasi, dan performa (FR-019, FR-022, PRD 2.2.11). */
 export function RecommendationsAdmin() {
-  const [rules, setRules] = useState<Rule[]>([]);
-  const [model, setModel] = useState<ModelStatus | null>(null);
-  const [perf, setPerf] = useState<PerformanceStats | null>(null);
-  const [perfDays, setPerfDays] = useState(7);
-  const [loading, setLoading] = useState(true);
-  const [retraining, setRetraining] = useState(false);
+  const queryClient = useQueryClient();
+  const [days, setDays] = useState<(typeof PERIODS)[number]>(7);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const today = todayWib();
+  const range = new URLSearchParams({ from: shiftYmd(today, 1 - days), to: today }).toString();
 
-  const loadData = () => {
-    Promise.all([
-      staffFetch<Rule[]>('/recommendations/rules').catch(() => []),
-      staffFetch<ModelStatus>('/recommendations/model-status').catch(() => null),
-    ])
-      .then(([r, m]) => {
-        setRules(r);
-        setModel(m);
-      })
-      .finally(() => setLoading(false));
-  };
+  const rules = useQuery({ queryKey: ['reco', 'rules'], queryFn: () => staffFetch<Rule[]>('/recommendations/rules') });
+  const model = useQuery({ queryKey: ['reco', 'model'], queryFn: () => staffFetch<ModelStatus>('/recommendations/model-status') });
+  const performance = useQuery({
+    queryKey: ['reco', 'performance', range],
+    queryFn: () => staffFetch<RecommendationPerformanceResult>(`/analytics/recommendation-performance?${range}`),
+  });
+  const sources = useQuery({
+    queryKey: ['reco', 'sources', days],
+    queryFn: () => staffFetch<SourceStats>(`/recommendations/performance?days=${days}`),
+  });
 
-  useEffect(() => {
-    staffFetch<PerformanceStats>(`/recommendations/performance?days=${perfDays}`).then(setPerf).catch(() => null);
-  }, [perfDays]);
-
-  useEffect(() => {
-    loadData();
-  }, []);
-
-  const handleRetrain = async () => {
-    setRetraining(true);
-    try {
-      const result = await staffFetch<{ triggered: boolean; message: string }>('/recommendations/retrain', {
-        method: 'POST',
-      });
-      alert(result.message);
-      if (result.triggered) loadData();
-    } catch {
-      alert('Gagal memicu latih ulang. Pastikan AI service sedang berjalan.');
-    } finally {
-      setRetraining(false);
-    }
-  };
+  const retrain = useMutation({
+    mutationFn: () => staffFetch<{ triggered: boolean; message: string }>('/recommendations/retrain', { method: 'POST' }),
+    onMutate: () => setNotice(null),
+    onSuccess: (result) => {
+      setNotice({ tone: result.triggered ? 'success' : 'error', text: result.message });
+      if (result.triggered) void queryClient.invalidateQueries({ queryKey: ['reco'] });
+    },
+    onError: (error) =>
+      setNotice({ tone: 'error', text: error instanceof ApiClientError ? error.message : 'Gagal memicu latih ulang model.' }),
+  });
 
   return (
     <div className="flex flex-col gap-6">
-      {/* Top action */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h2 className="text-base font-extrabold text-ink">Mesin Rekomendasi Menu AI</h2>
-          <p className="text-sm font-semibold text-muted">
-            Association Rule Mining (FP-Growth) untuk meningkatkan rata-rata nilai transaksi (AOV).
-          </p>
+          <p className="text-sm font-semibold text-muted">Association Rule Mining (FP-Growth) untuk menaikkan nilai transaksi.</p>
         </div>
-        <Button onClick={handleRetrain} disabled={retraining}>
-          {retraining ? 'Melatih Ulang Model...' : '⚡ Latih Ulang Model Sekarang'}
+        <Button onClick={() => retrain.mutate()} loading={retrain.isPending}>
+          Latih Ulang Model Sekarang
         </Button>
       </div>
 
-      {/* Model Performance Overview */}
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <Card className="flex flex-col gap-1">
-          <span className="text-xs font-bold text-muted">Model Aktif</span>
-          <span className="text-lg font-black text-primary font-mono">
-            {model?.activeModel ?? 'v1.2.0-fpgrowth'}
-          </span>
-          <span className="text-xs font-semibold text-muted">{model?.algorithm ?? 'FP-Growth'}</span>
-        </Card>
-        <Card className="flex flex-col gap-1">
-          <span className="text-xs font-bold text-muted">Akurasi Rekomendasi (HitRate@3)</span>
-          <span className="text-2xl font-black text-ink">
-            {Math.round((model?.hitRateAt3 ?? 0.87) * 100)}%
-          </span>
-          <span className="text-xs font-bold text-success">
-            {Math.round((model?.precisionAt3 ?? 0.74) * 100)}% presisi
-          </span>
-        </Card>
-        <Card className="flex flex-col gap-1">
-          <span className="text-xs font-bold text-muted">Cakupan Menu (Coverage)</span>
-          <span className="text-2xl font-black text-ink">
-            {model?.coveragePercent ?? 92.5}%
-          </span>
-          <span className="text-xs font-bold text-muted">dari seluruh menu aktif</span>
-        </Card>
-        <Card className="flex flex-col gap-1">
-          <span className="text-xs font-bold text-muted">Total Aturan Pasangan</span>
-          <span className="text-2xl font-black text-ink">{rules.length} Aturan</span>
-          <span className="text-xs font-bold text-success">Lift &gt; 1.3 (Sangat Kuat)</span>
-        </Card>
-      </div>
+      {notice && <AdminNotice notice={notice} />}
 
-      {/* Performa Rekomendasi (S3-07) */}
-      <div className="flex flex-col gap-3">
-        <div className="flex items-center justify-between gap-4">
-          <div>
-            <h3 className="text-sm font-black uppercase text-ink">Performa Rekomendasi</h3>
-            <p className="text-xs text-muted">Impression, CTR, dan item yang paling sering ditambahkan dari rekomendasi AI.</p>
-          </div>
-          <div className="flex gap-1">
-            {PERIOD_OPTIONS.map((opt) => (
+      <Section title="Model Aktif" query={model} isEmpty={() => false}>
+        {(m) => (
+          <>
+            <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+              <StatTile wide label="Versi model" value={m.activeModel} note={m.algorithm} />
+              <StatTile label="HitRate@3" value={formatPercent(m.hitRateAt3 * 100)} note={`Precision@3 ${formatPercent(m.precisionAt3 * 100)}`} />
+              <StatTile label="Cakupan menu" value={formatPercent(m.coveragePercent)} />
+              <StatTile wide label="Jumlah aturan" value={formatNumber(m.rulesCount)} note={`${formatNumber(m.trainingTransactions)} transaksi latih`} />
+            </div>
+            <p className="text-xs text-muted">Terakhir dilatih {trainedAtFormat.format(new Date(m.trainedAt))} WIB.</p>
+          </>
+        )}
+      </Section>
+
+      <Section
+        title="Performa Rekomendasi"
+        description={`${days} hari terakhir, pesanan digital.`}
+        query={performance}
+        isEmpty={(d) => d.impressions === 0 && d.totalDigitalOrders === 0}
+        actions={
+          <div role="group" aria-label="Periode" className="flex gap-1">
+            {PERIODS.map((value) => (
               <button
-                key={opt.value}
+                key={value}
                 type="button"
-                onClick={() => setPerfDays(opt.value)}
-                className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${perfDays === opt.value ? 'bg-primary text-white' : 'bg-surface border border-line text-muted hover:bg-cream'}`}
+                aria-pressed={days === value}
+                onClick={() => setDays(value)}
+                className={cx(
+                  'min-h-11 rounded-control px-3 text-sm font-bold',
+                  days === value ? 'bg-primary text-primary-foreground' : 'border border-line bg-surface text-muted',
+                )}
               >
-                {opt.label}
+                {value} Hari
               </button>
             ))}
           </div>
-        </div>
+        }
+      >
+        {(d) => (
+          <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+            <StatTile label="Impresi" value={formatNumber(d.impressions)} />
+            <StatTile label="CTR" value={formatPercent(d.ctrPercent)} note={`${formatNumber(d.clicks)} klik`} />
+            <StatTile
+              label="Rasio tambah keranjang"
+              value={formatPercent(d.addToCartRatePercent)}
+              note={`${formatNumber(d.addToCarts)} kali ditambahkan`}
+            />
+            <StatTile
+              label="Attach rate"
+              value={formatPercent(d.attachRatePercent)}
+              note={`${formatNumber(d.ordersWithRecommendation)} dari ${formatNumber(d.totalDigitalOrders)} pesanan`}
+            />
+          </div>
+        )}
+      </Section>
 
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <Card className="flex flex-col gap-1">
-            <span className="text-xs font-bold text-muted">Total Impression</span>
-            <span className="text-2xl font-black text-ink">{perf?.impressions.toLocaleString('id') ?? '—'}</span>
-            <span className="text-xs text-muted">{perfDays} hari terakhir</span>
-          </Card>
-          <Card className="flex flex-col gap-1">
-            <span className="text-xs font-bold text-muted">Tambah ke Keranjang</span>
-            <span className="text-2xl font-black text-ink">{perf?.addToCarts.toLocaleString('id') ?? '—'}</span>
-            <span className="text-xs text-muted">dari rekomendasi AI</span>
-          </Card>
-          <Card className="flex flex-col gap-1">
-            <span className="text-xs font-bold text-muted">CTR (Click-Through Rate)</span>
-            <span className={`text-2xl font-black ${(perf?.ctr ?? 0) >= 10 ? 'text-success' : 'text-ink'}`}>
-              {perf !== null ? `${perf.ctr}%` : '—'}
-            </span>
-            <span className="text-xs text-muted">tambah / impression</span>
-          </Card>
-          <Card className="flex flex-col gap-1">
-            <span className="text-xs font-bold text-muted">Sumber Impression</span>
-            <div className="flex flex-col gap-0.5 mt-1">
-              <span className="text-xs font-bold text-ink">Sering Dibeli: <span className="text-primary">{perf?.cartAssocImpressions ?? '—'}</span></span>
-              <span className="text-xs font-bold text-ink">Populer Sekarang: <span className="text-primary">{perf?.popularImpressions ?? '—'}</span></span>
-            </div>
-          </Card>
-        </div>
-
-        {perf && perf.topAddedItems.length > 0 && (
-          <Card className="flex flex-col gap-3">
-            <span className="text-xs font-black uppercase text-muted">Top Item Ditambahkan dari Rekomendasi</span>
+      <Section
+        title="Item dari Rekomendasi"
+        description="Yang paling sering ditambahkan, dan asal impresinya."
+        query={sources}
+        isEmpty={(d) => d.topAddedItems.length === 0 && d.cartAssocImpressions + d.popularImpressions === 0}
+      >
+        {(d) => (
+          <>
+            <p className="text-sm text-ink">
+              Impresi &quot;Sering dibeli bersama&quot;: <strong>{formatNumber(d.cartAssocImpressions)}</strong> · &quot;Populer
+              sekarang&quot;: <strong>{formatNumber(d.popularImpressions)}</strong>
+            </p>
             <ol className="flex flex-col gap-2">
-              {perf.topAddedItems.map((item, i) => (
-                <li key={item.name} className="flex items-center gap-3">
-                  <span className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-black shrink-0 ${i === 0 ? 'bg-primary text-white' : 'bg-cream text-ink'}`}>{i + 1}</span>
-                  <span className="flex-1 text-sm font-bold text-ink truncate">{item.name}</span>
-                  <span className="text-xs font-bold text-muted">{item.count}× ditambahkan</span>
+              {d.topAddedItems.map((item, i) => (
+                <li key={item.name} className="flex items-center gap-3 text-sm">
+                  <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-cream text-xs font-extrabold text-ink">
+                    {i + 1}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate font-bold text-ink">{item.name}</span>
+                  <span className="text-xs font-bold text-muted">{formatNumber(item.count)}× ditambahkan</span>
                 </li>
               ))}
             </ol>
+          </>
+        )}
+      </Section>
+
+      <Section
+        title="Aturan Asosiasi"
+        description="Support, confidence, dan lift tiap pasangan menu."
+        query={rules}
+        isEmpty={(d) => d.length === 0}
+      >
+        {(d) => (
+          <Card padding="none" className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-line text-xs font-black text-muted uppercase">
+                <tr>
+                  <th className="px-4 py-3">Jika memesan</th>
+                  <th className="px-4 py-3">Rekomendasikan</th>
+                  <th className="px-4 py-3 text-right">Support</th>
+                  <th className="px-4 py-3 text-right">Confidence</th>
+                  <th className="px-4 py-3 text-right">Lift</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line">
+                {d.map((r) => (
+                  <tr key={r.id}>
+                    <td className="px-4 py-3 font-bold text-ink">{r.antecedentNames.join(' + ')}</td>
+                    <td className="px-4 py-3 font-bold text-primary">{r.consequentName}</td>
+                    <td className="px-4 py-3 text-right tabular-nums">{formatPercent(r.support * 100)}</td>
+                    <td className="px-4 py-3 text-right tabular-nums">{formatPercent(r.confidence * 100)}</td>
+                    <td className="px-4 py-3 text-right tabular-nums">{r.lift.toFixed(2)}×</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </Card>
         )}
-
-        {perf && perf.impressions === 0 && (
-          <p className="text-sm text-muted text-center py-4">Belum ada data impression dalam {perfDays} hari terakhir.</p>
-        )}
-      </div>
-
-      {/* Rules Table */}
-      <Card className="overflow-x-auto p-0">
-        <div className="border-b border-line bg-cream/30 p-4">
-          <h3 className="text-sm font-black uppercase text-ink">
-            Aturan Asosiasi Aktif (Apriori & FP-Growth)
-          </h3>
-          <p className="text-xs text-muted">
-            Item yang dibeli bersamaan dengan metrik Support, Confidence, dan Lift tertinggi.
-          </p>
-        </div>
-
-        <table className="w-full text-left text-sm">
-          <thead className="border-b border-line bg-surface text-xs font-black uppercase text-muted">
-            <tr>
-              <th className="px-5 py-3">Jika Pelanggan Memesan (Antecedent)</th>
-              <th className="px-5 py-3">Rekomendasikan (Consequent)</th>
-              <th className="px-5 py-3">Confidence</th>
-              <th className="px-5 py-3">Lift (Korelasi)</th>
-              <th className="px-5 py-3">Status</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-line">
-            {loading ? (
-              <tr>
-                <td colSpan={5} className="py-8 text-center text-muted font-semibold">
-                  Memuat data aturan asosiasi...
-                </td>
-              </tr>
-            ) : rules.length === 0 ? (
-              <tr>
-                <td colSpan={5} className="py-8 text-center text-muted font-semibold">
-                  Belum ada aturan pasangan menu yang diekstraksi.
-                </td>
-              </tr>
-            ) : (
-              rules.map((r) => (
-                <tr key={r.id} className="transition-colors hover:bg-cream/15">
-                  <td className="px-5 py-3.5 font-bold text-ink">
-                    {r.antecedentNames.join(' + ')}
-                  </td>
-                  <td className="px-5 py-3.5">
-                    <strong className="text-primary font-bold">{r.consequentName}</strong>
-                  </td>
-                  <td className="px-5 py-3.5 font-mono text-xs font-bold text-ink">
-                    {Math.round(r.confidence * 100)}%
-                  </td>
-                  <td className="px-5 py-3.5">
-                    <span className="rounded bg-emerald-50 text-emerald-800 font-mono text-xs font-black px-2 py-0.5">
-                      {r.lift.toFixed(2)}×
-                    </span>
-                  </td>
-                  <td className="px-5 py-3.5">
-                    <Badge tone="primary">Aktif di Menu</Badge>
-                  </td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-      </Card>
+      </Section>
     </div>
   );
 }

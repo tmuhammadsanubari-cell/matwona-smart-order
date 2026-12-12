@@ -5,7 +5,15 @@ Kolom **Peran** mengikuti Lampiran C PRD: PM, SA (System Analyst), FE1 (UI/UX + 
 
 Prioritas: 🔴 Must · 🟡 Should · 🟢 Could
 
-## Progres FE1 — 29 November 2026
+## Progres FE1 — 12 Desember 2026
+
+Branch kerja FE1 disatukan ke `fajri`, mencakup seluruh ujung branch remote saat pemeriksaan 12 Desember: `main` (`740c554`), BE `irham` (`4cfd157`), FE2 (`a9bf3ea`), dan AI `dika` (`d6915a0`). Riwayat `feat/fajri-fe1-backlog` tetap termuat. [Laporan pemeriksaan FE1](qa/2026-12-12-fe1-regression.md) menjadi acuan terbaru untuk QA A4, F4, dan penghentian sementara QRIS checkout atas arahan PM. Deployment ditangani backend sesuai arahan Fajri.
+
+- QA A4: event impression/click/add memakai `source` tiap item dari API; perubahan AI sudah diintegrasikan dan dilengkapi tes regresi.
+- QRIS checkout: opsi dan ikon dikomentari; pesanan baru mengirim `CASHIER`, termasuk bila pengaturan API masih mengaktifkan QRIS.
+- QA F4 / FE1-03 (#128): instruksi dan nomor pager hanya pada `SELF_PICKUP_PAGER`; event pembayaran memuat ulang DTO publik untuk mengambil nomor pager terbaru.
+
+### Riwayat handoff 29 November 2026
 
 Implementasi ada di [PR #125](https://github.com/tmuhammadsanubari-cell/matwona-smart-order/pull/125) pada branch `feat/fajri-fe1-backlog`. Status rinci dan penanggung jawab ada di [GitHub Project](https://github.com/users/muhfajri24/projects/3). Checkbox task di bawah tetap terbuka sampai review, QA, dan Definition of Done selesai.
 
@@ -66,7 +74,7 @@ Pada commit `e37fecb`, 219 tes web, 198 tes API, typecheck, lint, build, dan tig
 | [x] | S2-07 | `PosSyncAdapter` + `OlseraCsvAdapter`: preview & apply impor produk, pemetaan kolom tersimpan | FR-013 | 🔴 | BE | S0-08, S1-03 |
 | [x] | S2-08 | Ekspor transaksi lunas ke CSV + `pos_sync_logs` + `MockOlseraAdapter` untuk test | FR-013, FR-014 | 🔴 | BE | S2-07 |
 | [x] | S2-09 | Impor riwayat transaksi Olsera (`source = OLSERA_IMPORT`) untuk analitik & AI | FR-013 | 🔴 | BE, AI | S2-07 |
-| [ ] | S2-10 | Admin: halaman sinkronisasi (unggah, pemetaan kolom, pratinjau, log, ekspor) | FR-013, FR-014 | 🔴 | FE2 | S2-07, S2-08 |
+| [x] | S2-10 | Admin: halaman sinkronisasi (unggah, pemetaan kolom, pratinjau, log, ekspor) | FR-013, FR-014 | 🔴 | FE2 | S2-07, S2-08 |
 | [x] | S2-11 | Upload foto menu ke Cloudinary | FR-010 | 🟡 | BE | S1-03 |
 | [x] | S2-12 | Admin: kelola akun staf | FR-021 | 🟡 | FE2, BE | S1-01 |
 | [x] | S2-13 | Selaraskan UI dengan mockup S0-06: (1) token & komponen dasar, (2) alur pelanggan C1–C4/C6/C7, (3) login & kasir K1–K3, (4) admin menu & meja A2–A3 (PR #18–#22) | NFR-012, NFR-014 | 🟡 | FE1, FE2 | S0-06 |
@@ -80,7 +88,7 @@ Pada commit `e37fecb`, 219 tes web, 198 tes API, typecheck, lint, build, dan tig
 | [x] | S3-03 | `GET /internal/recommend` + proxy API `GET /public/recommendations` dengan timeout & fallback | FR-015, NFR-004, NFR-020 | 🔴 | AI, BE | S3-01 |
 | [x] | S3-04 | UI "Populer sekarang" & "Sering dibeli bersama" + pencatatan `recommendation_events` | FR-015, FR-016, FR-019 | 🔴 | FE1 | S3-03 |
 | [x] | S3-05 | Modul `analytics`: summary, sales-trend, top-items, peak-hours, menu-engineering, recommendation-performance, export CSV + unit test | FR-017, FR-018, FR-019 | 🔴 | AI, BE | S2-09 |
-| [ ] | S3-06 | Dashboard analitik admin (Recharts, palet brand, filter tanggal & sumber) | FR-017, FR-018 | 🔴 | FE2 | S3-05 |
+| [x] | S3-06 | Dashboard analitik admin (Recharts, palet brand, filter tanggal & sumber) | FR-017, FR-018 | 🔴 | FE2 | S3-05 |
 | [x] | S3-07 | Performa rekomendasi (impression, CTR, attach rate) + halaman rule & model | FR-019, FR-022 | 🟡 | AI, FE2 | S3-04 |
 | [x] | S3-08 | Modul & halaman promo, penerapan otomatis saat checkout | FR-020 | 🟡 | BE, FE2 | S1-06 |
 | [x] | S3-09 | Cloud Scheduler retrain harian 03:00 WIB | FR-022 | 🟡 | AI | S3-01 |
@@ -96,13 +104,13 @@ Sumber: [notulen & analisis gap](notulen/2026-11-24-analisis-gap-diskusi-mitra.m
 | [ ] | S3-12 | Varian menu dalam satu kartu + pop-up pilih varian & level pedas + pop-up daftar kategori | FR-027 | 🟡 | FE1, BE | – |
 | [ ] | S3-13 | Station printer per kategori, pemecahan struk kasir + tiket dapur/bar, ESC/POS LAN, tes printer, preview cetak di kasir | FR-024 | 🔴 | BE, FE2 | – |
 | [x] | S3-14 | Notifikasi pesanan baru & stok menipis ke Telegram (HTML escape) + webhook WhatsApp (HTTPS publik + masking), tombol tes notifikasi + test | FR-029 | 🟡 | BE | – |
-| [ ] | S3-15 | Pengingat cek stok di dashboard kasir (jam diatur admin) + sheet cek stok + event `stock.reminder` (*BE selesai; sisa perbaikan interval `wibHour` FE*) | FR-028 | 🟡 | FE2, BE | – |
-| [ ] | S3-16 | Absensi staf dengan PIN (atur PIN, absen masuk/pulang, rekap admin) (*BE selesai + test + partial unique index; sisa verifikasi UI*) | FR-030 | 🟢 | BE, FE2 | – |
+| [x] | S3-15 | Pengingat cek stok di dashboard kasir (jam diatur admin) + sheet cek stok + event `stock.reminder` (*BE & FE selesai; diuji lokal 11 Des*) | FR-028 | 🟡 | FE2, BE | – |
+| [x] | S3-16 | Absensi staf dengan PIN (atur PIN, absen masuk/pulang, rekap admin) (*BE selesai + test + partial unique index; UI diverifikasi lokal 11 Des*) | FR-030 | 🟢 | BE, FE2 | – |
 | [x] | S3-17 | Kuota promo (`maxQuantity`/`usedQuantity`, `discounted_quantity`, lock `FOR UPDATE`), dikembalikan akurat saat batal/kedaluwarsa + test | FR-020 | 🟡 | BE | S3-08 |
 | [x] | S3-18 | Mode *self pick-up*: pesanan bayar di kasir wajib `PAID` sebelum `CONFIRMED` (aturan di `order-status.machine.ts` + unit & e2e test) | FR-026 | 🔴 | BE | S3-11 |
-| [ ] | S3-19 | Nomor pager opsional saat tandai lunas (`orders.pager_number`), tampil di kartu kasir, tiket, dan status pelanggan (*BE selesai + migrasi + e2e; sisa UI FE2*) | FR-026 | 🟡 | BE, FE2 | S3-18 |
+| [ ] | S3-19 | Nomor pager opsional saat tandai lunas (`orders.pager_number`), tampil di kartu kasir, tiket, dan status pelanggan (*BE + UI kasir & tiket selesai; sisa nomor pager di status pelanggan, issue #128*) | FR-026 | 🟡 | BE, FE2 | S3-18 |
 | [x] | S3-20 | Agen cetak lokal di perangkat kasir (`tools/print-agent/`): terima tiket lewat Socket.IO `print.tickets`, teruskan ke IP printer LAN privat port 9100 | FR-024, R-11 | 🔴 | BE | S3-13 |
-| [ ] | S3-21 | Cetak otomatis tiket station saat pesanan lunas (*self pick-up*) / dikonfirmasi (layanan meja) + cetak ulang manual (*BE selesai; sisa integrasi tombol/preview FE2*) | FR-024 | 🔴 | FE2, BE | S3-13, S3-20 |
+| [ ] | S3-21 | Cetak otomatis tiket station saat pesanan lunas (*self pick-up*) / dikonfirmasi (layanan meja) + cetak ulang manual (*BE & UI kasir selesai; sisa uji cetak fisik (S3-22) dan laporan gagal cetak otomatis ke kasir*) | FR-024 | 🔴 | FE2, BE | S3-13, S3-20 |
 | [ ] | S3-22 | Uji cetak di outlet: printer dapur LAN "Silicon" & printer depan Bluetooth di tablet (termasuk aplikasi perantara bila perlu), catat hasil | FR-024, R-12 | 🔴 | QA, PM | S3-20, S3-21 |
 | [x] | S3-23 | Pengingat stok terjadwal dari server (`StockReminderScheduler`, deduplikasi Redis `SET NX`) ke kasir & Telegram/WhatsApp, tanpa perlu dashboard terbuka | FR-028 | 🟡 | BE | S3-14, S3-15 |
 | [x] | S3-24 | Pindahkan pemanggilan Olsera dari `pos-sync/olsera-test.service.ts` ke folder `adapters/` (aturan 7 CLAUDE.md) | FR-023 | 🟡 | BE | – |
