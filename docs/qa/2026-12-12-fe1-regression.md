@@ -45,6 +45,7 @@ Lingkungan: Windows, Node 24.13.0, pnpm 10.34.9, Python 3.12, PostgreSQL 16 dan 
 | Migrasi database kosong | Keempat migrasi lulus |
 | E2E API + Postgres/Redis nyata | 65 lulus, 7 berkas |
 | Build produksi shared/API/web | Lulus |
+| Reco Python | 10 tes lulus; `ruff check` dan `ruff format --check` lulus |
 | Browser Chromium build produksi | 24 skenario lulus pada 360 dan 390 px; tanpa overflow horizontal atau page error JavaScript |
 
 Regresi browser menguji 8 kombinasi checkout dan pengiriman pesanan, serta 16 kombinasi status pesanan: dua lebar layar, dua mode outlet, dua nilai toggle QRIS, dan dua kondisi pembayaran. Screenshot dan `results.json` disimpan di folder temporer `matwona-fe1-mobile`. Data API untuk pemeriksaan browser adalah fixture terkontrol; ini terpisah dari 65 pengujian integrasi API dengan database nyata.

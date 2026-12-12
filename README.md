@@ -162,16 +162,19 @@ uv run fastapi dev app/main.py --port 8000
 
 ## 🧪 Pengujian & Kualitas Kode
 
-Aplikasi diuji secara komprehensif dengan cakupan 100% passing tests:
-- **`apps/web`**: 18 test suite (197 unit & component tests passing).
-- **`apps/api`**: 16 test suite (149 integration & unit tests passing).
-- **`apps/reco`**: 4 algorithmic & API tests passing.
+Hasil pemeriksaan branch gabungan `fajri` pada 12 Desember 2026 (jumlah tes lulus, bukan persentase cakupan kode):
+- **`apps/web`**: 33 berkas, 327 tes unit/komponen lulus; 24 skenario browser produksi dengan fixture API lulus.
+- **`apps/api`**: 27 berkas, 265 tes unit lulus; 65 tes integrasi dengan PostgreSQL/Redis nyata lulus.
+- **`apps/reco`**: 10 tes lulus.
+
+Laporan dan batasan verifikasi: [regresi FE1 12 Desember](docs/qa/2026-12-12-fe1-regression.md). Deployment ditangani backend; hasil lokal tidak menyatakan production sudah diuji.
 
 Jalankan pengujian:
 ```bash
-pnpm --filter web test      # Menjalankan pengujian frontend (197 tests)
-pnpm --filter api test      # Menjalankan pengujian backend (149 tests)
-cd apps/reco && uv run pytest  # Menjalankan pengujian model AI (4 tests)
+pnpm --filter web test      # Pengujian frontend
+pnpm --filter api test      # Unit test backend
+pnpm --filter api test:e2e  # Integrasi; siapkan database test dan Redis
+cd apps/reco && uv run python -m pytest  # Pengujian model AI
 ```
 
 ---
