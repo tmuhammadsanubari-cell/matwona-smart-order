@@ -128,7 +128,7 @@ export function RecommendationsAdmin() {
         <Card className="flex flex-col gap-1">
           <span className="text-xs font-bold text-muted">Total Aturan Pasangan</span>
           <span className="text-2xl font-black text-ink">{rules.length} Aturan</span>
-          <span className="text-xs font-bold text-success">Lift &gt; 1.3 (Sangat Kuat)</span>
+          <span className="text-xs font-bold text-muted">dari {rules.length} aturan aktif</span>
         </Card>
       </div>
 
@@ -137,7 +137,7 @@ export function RecommendationsAdmin() {
         <div className="flex items-center justify-between gap-4">
           <div>
             <h3 className="text-sm font-black uppercase text-ink">Performa Rekomendasi</h3>
-            <p className="text-xs text-muted">Impression, CTR, dan item yang paling sering ditambahkan dari rekomendasi AI.</p>
+            <p className="text-xs text-muted">Impression, tingkat tambah keranjang, dan item yang paling sering ditambahkan dari rekomendasi AI.</p>
           </div>
           <div className="flex gap-1">
             {PERIOD_OPTIONS.map((opt) => (
@@ -165,11 +165,11 @@ export function RecommendationsAdmin() {
             <span className="text-xs text-muted">dari rekomendasi AI</span>
           </Card>
           <Card className="flex flex-col gap-1">
-            <span className="text-xs font-bold text-muted">CTR (Click-Through Rate)</span>
+            <span className="text-xs font-bold text-muted">Tingkat Tambah Keranjang</span>
             <span className={`text-2xl font-black ${(perf?.ctr ?? 0) >= 10 ? 'text-success' : 'text-ink'}`}>
               {perf !== null ? `${perf.ctr}%` : '—'}
             </span>
-            <span className="text-xs text-muted">tambah / impression</span>
+            <span className="text-xs text-muted">tambah ke keranjang / impression</span>
           </Card>
           <Card className="flex flex-col gap-1">
             <span className="text-xs font-bold text-muted">Sumber Impression</span>
@@ -247,12 +247,12 @@ export function RecommendationsAdmin() {
                     {Math.round(r.confidence * 100)}%
                   </td>
                   <td className="px-5 py-3.5">
-                    <span className="rounded bg-emerald-50 text-emerald-800 font-mono text-xs font-black px-2 py-0.5">
+                    <span className={`rounded font-mono text-xs font-black px-2 py-0.5 ${r.lift >= 2 ? 'bg-emerald-50 text-emerald-800' : 'bg-cream text-muted'}`}>
                       {r.lift.toFixed(2)}×
                     </span>
                   </td>
                   <td className="px-5 py-3.5">
-                    <Badge tone="primary">Aktif di Menu</Badge>
+                    <Badge tone="success">Aktif</Badge>
                   </td>
                 </tr>
               ))
