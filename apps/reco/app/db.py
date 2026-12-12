@@ -125,9 +125,9 @@ def load_popular_by_slot(
             SELECT
                 CASE
                     WHEN EXTRACT(HOUR FROM o.created_at AT TIME ZONE 'Asia/Jakarta')
-                        BETWEEN 6 AND 10 THEN 'MORNING'
+                        BETWEEN 6 AND 9 THEN 'MORNING'
                     WHEN EXTRACT(HOUR FROM o.created_at AT TIME ZONE 'Asia/Jakarta')
-                        BETWEEN 11 AND 14 THEN 'LUNCH'
+                        BETWEEN 10 AND 14 THEN 'LUNCH'
                     WHEN EXTRACT(HOUR FROM o.created_at AT TIME ZONE 'Asia/Jakarta')
                         BETWEEN 15 AND 17 THEN 'AFTERNOON'
                     ELSE 'DINNER'
@@ -138,9 +138,9 @@ def load_popular_by_slot(
                     PARTITION BY
                         CASE
                             WHEN EXTRACT(HOUR FROM o.created_at AT TIME ZONE 'Asia/Jakarta')
-                                BETWEEN 6 AND 10 THEN 'MORNING'
+                                BETWEEN 6 AND 9 THEN 'MORNING'
                             WHEN EXTRACT(HOUR FROM o.created_at AT TIME ZONE 'Asia/Jakarta')
-                                BETWEEN 11 AND 14 THEN 'LUNCH'
+                                BETWEEN 10 AND 14 THEN 'LUNCH'
                             WHEN EXTRACT(HOUR FROM o.created_at AT TIME ZONE 'Asia/Jakarta')
                                 BETWEEN 15 AND 17 THEN 'AFTERNOON'
                             ELSE 'DINNER'
@@ -198,18 +198,19 @@ def save_training_result(
     params: dict[str, Any] | None = None,
     duration_ms: int = 0,
 ) -> None:
-    """Simpan hasil training ke DB. Nonaktifkan rule lama dulu."""
+    """Simpan hasil training ke DB. Nonaktifkan rule lama hanya jika ada rule baru."""
     import json as _json
 
     with get_engine().begin() as conn:
-        conn.execute(
-            text("""
-            UPDATE recommendation_rules
-            SET    is_active = false
-            WHERE  outlet_id = :outlet_id
-        """),
-            {"outlet_id": uuid.UUID(outlet_id)},
-        )
+        if rules:
+            conn.execute(
+                text("""
+                UPDATE recommendation_rules
+                SET    is_active = false
+                WHERE  outlet_id = :outlet_id
+            """),
+                {"outlet_id": uuid.UUID(outlet_id)},
+            )
 
         conn.execute(
             text("""

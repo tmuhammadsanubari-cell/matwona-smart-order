@@ -20,6 +20,7 @@ export interface RecommendationItemDto {
   price: number;
   imageUrl: string | null;
   reason: string;
+  source: 'CART_ASSOCIATION' | 'POPULAR_NOW';
 }
 
 @Injectable()
@@ -255,15 +256,17 @@ export class RecommendationsService {
             where: { id: { in: recIds }, isAvailable: true, isArchived: false },
           });
           if (items.length) {
-            return items.slice(0, 3).map((item) => ({
-              id: item.id,
-              name: item.name,
-              price: item.price,
-              imageUrl: item.imageUrl,
-              reason: sourceMap.get(item.id) === 'POPULAR_NOW'
-                ? 'Populer sekarang'
-                : 'Sering dipesan bersamaan (AI Reco)',
-            }));
+            return items.slice(0, 3).map((item) => {
+              const src = (sourceMap.get(item.id) === 'POPULAR_NOW' ? 'POPULAR_NOW' : 'CART_ASSOCIATION') as 'CART_ASSOCIATION' | 'POPULAR_NOW';
+              return {
+                id: item.id,
+                name: item.name,
+                price: item.price,
+                imageUrl: item.imageUrl,
+                reason: src === 'POPULAR_NOW' ? 'Populer sekarang' : 'Sering dipesan bersamaan (AI Reco)',
+                source: src,
+              };
+            });
           }
         }
       }
@@ -302,6 +305,7 @@ export class RecommendationsService {
             price: item.price,
             imageUrl: item.imageUrl,
             reason: 'Paling sering dipesan (Populer)',
+            source: 'POPULAR_NOW' as const,
           }));
         }
       }
@@ -330,6 +334,7 @@ export class RecommendationsService {
       price: item.price,
       imageUrl: item.imageUrl,
       reason: 'Paling cocok mendampingi sajianmu',
+      source: 'POPULAR_NOW' as const,
     }));
   }
 
