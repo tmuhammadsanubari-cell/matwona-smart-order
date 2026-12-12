@@ -32,6 +32,7 @@ function CashierIcon() {
   );
 }
 
+/* Retained for a future PM-approved QRIS checkout rollout.
 function QrisIcon() {
   return (
     <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -42,6 +43,7 @@ function QrisIcon() {
     </svg>
   );
 }
+*/
 
 function BackIcon() {
   return (
@@ -64,8 +66,8 @@ const PAYMENT_OPTIONS: {
     description: 'Tunai, kartu, atau QRIS outlet di kasir setelah pesanan dikirim.',
     icon: CashierIcon,
   },
-  // QRIS online (Midtrans) aktif untuk pesanan digital (FR-005, S2-03).
-  { value: 'QRIS', label: 'QRIS', description: 'Bayar dari meja pakai e-wallet atau m-banking.', icon: QrisIcon },
+  // Disabled at PM's request. Keep the option for a future QRIS rollout (FR-005).
+  // { value: 'QRIS', label: 'QRIS', description: 'Bayar dari meja pakai e-wallet atau m-banking.', icon: QrisIcon },
 ];
 
 /** Langkah alur pelanggan: menu → keranjang → checkout → status (desain C4). */
@@ -88,7 +90,6 @@ export function CheckoutView({ token, outletSlug, tableLabel, menu }: CheckoutVi
   const [ready, setReady] = useState(false);
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
-  const [method, setMethod] = useState<PaymentMethod>('CASHIER');
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -117,9 +118,8 @@ export function CheckoutView({ token, outletSlug, tableLabel, menu }: CheckoutVi
     };
   }, [token, menuItems]);
 
-  const qrisAllowed = menu.outlet.qrisEnabled !== false;
-  const selfPickupPager = menu.outlet.serviceMode !== 'TABLE_SERVICE';
-  const paymentOptions = PAYMENT_OPTIONS.filter((opt) => qrisAllowed || opt.value !== 'QRIS').map((opt) =>
+  const selfPickupPager = menu.outlet.serviceMode === 'SELF_PICKUP_PAGER';
+  const paymentOptions = PAYMENT_OPTIONS.map((opt) =>
     opt.value === 'CASHIER' && selfPickupPager
       ? {
           ...opt,
@@ -127,7 +127,7 @@ export function CheckoutView({ token, outletSlug, tableLabel, menu }: CheckoutVi
         }
       : opt,
   );
-  const selectedMethod: PaymentMethod = !qrisAllowed && method === 'QRIS' ? 'CASHIER' : method;
+  const selectedMethod: PaymentMethod = 'CASHIER';
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -285,7 +285,7 @@ export function CheckoutView({ token, outletSlug, tableLabel, menu }: CheckoutVi
                   value={option.value}
                   checked={selectedMethod === option.value}
                   disabled={option.disabled}
-                  onChange={() => setMethod(option.value)}
+                  readOnly
                   className="mt-0.5 size-5 shrink-0 accent-primary"
                 />
                 <span
@@ -305,7 +305,7 @@ export function CheckoutView({ token, outletSlug, tableLabel, menu }: CheckoutVi
               </label>
             );
           })}
-          {!qrisAllowed && (
+          {selfPickupPager && (
             <p className="rounded-control bg-primary-soft/60 px-3 py-2 text-xs font-semibold text-primary">
               Self Pick-up Service: silakan selesaikan pembayaran di kasir untuk mengambil pager antrean.
             </p>

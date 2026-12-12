@@ -37,13 +37,15 @@ function sessionId(tableToken: string): string {
   return created;
 }
 
-function recordEvent(outletId: string, tableToken: string, itemId: string, source: RecommendationPanelProps['source'], eventType: RecommendationEventItem['eventType']) {
-  void apiFetch('/public/recommendation-events', {
-    method: 'POST',
-    body: JSON.stringify({ outletId, sessionId: sessionId(tableToken), events: [{ menuItemId: itemId, source, eventType }] }),
-  }).catch(() => {
+async function recordEvent(outletId: string, tableToken: string, itemId: string, source: RecommendationPanelProps['source'], eventType: RecommendationEventItem['eventType']) {
+  try {
+    await apiFetch('/public/recommendation-events', {
+      method: 'POST',
+      body: JSON.stringify({ outletId, sessionId: sessionId(tableToken), events: [{ menuItemId: itemId, source, eventType }] }),
+    });
+  } catch {
     // Metrics must not interrupt ordering when the API is unavailable.
-  });
+  }
 }
 
 /** Fetches live recommendations and records the customer's impression, click, and add events. */

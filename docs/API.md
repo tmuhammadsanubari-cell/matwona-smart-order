@@ -266,6 +266,13 @@ Catatan implementasi (upload data CSV sebagai jalur utama + konsol uji Olsera op
 | ✅ | POST | `/public/recommendation-events` | publik (divalidasi `recommendationEventBatchSchema`; alias `/recommendations/events`) |
 
 ## AI service internal (`apps/reco`, port 8000)
+
+Catatan integrasi FE1 (12 Desember 2026):
+
+- `GET /public/recommendations` menyertakan `source: CART_ASSOCIATION | POPULAR_NOW` pada setiap item. Klien meneruskan sumber **tiap item** pada impression, click, dan add-to-cart ke `POST /public/recommendation-events`. Sumber panel hanya menjadi fallback untuk respons API lama yang belum menyertakan field tersebut.
+- `payment.updated` publik membawa `orderCode` dan `paymentStatus`, tanpa nomor pager. Klien mengambil ulang `GET /public/orders/:code` dengan `X-Table-Token` untuk memperbarui `pagerNumber` dan `serviceMode`.
+- Selama penghentian sementara QRIS oleh PM, checkout web selalu mengirim `paymentMethod: CASHIER`. Toggle QRIS outlet tetap mengatur penolakan di backend; kontrak endpoint pembayaran tidak berubah.
+
 | Status | Method | Endpoint | Auth |
 |---|---|---|---|
 | ✅ | GET | `/health` | publik |

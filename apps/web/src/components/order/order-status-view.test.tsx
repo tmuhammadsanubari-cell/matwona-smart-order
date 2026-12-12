@@ -110,10 +110,12 @@ describe('Status pesanan (FR-007)', () => {
     renderStatus();
     await screen.findByText('Pesananmu sudah masuk. Tunggu konfirmasi kasir ya.');
 
+    fetchMock.mockResolvedValue({ ...ORDER, status: 'CONFIRMED' });
     socket.emitFromServer(SocketEvent.ORDER_UPDATED, { orderCode: CODE, status: 'CONFIRMED' });
     // TanStack Query menjadwalkan render ulang secara asinkron.
     expect(await screen.findByText('Pesananmu sudah diterima kasir 🙌')).toBeTruthy();
 
+    fetchMock.mockResolvedValue({ ...ORDER, status: 'CONFIRMED', paymentStatus: 'PAID' });
     socket.emitFromServer(SocketEvent.PAYMENT_UPDATED, { orderCode: CODE, paymentStatus: 'PAID' });
     expect(await screen.findByText('Lunas')).toBeTruthy();
     expect(screen.getByText('Sudah dibayar di kasir. Terima kasih!')).toBeTruthy();
@@ -167,5 +169,54 @@ describe('Status pesanan dibatalkan', () => {
     renderStatus();
     expect(await screen.findByText(/Pesanan dibatalkan/)).toBeTruthy();
     expect(screen.queryByRole('list', { name: 'Progres pesanan' })).toBeNull();
+  });
+});
+
+describe('Outlet service mode and pager (FR-026, QA F4)', () => {
+  it.each(['SELF_PICKUP_PAGER', 'TABLE_SERVICE', undefined] as const)('unpaid instructions follow mode %s', async (serviceMode) => {
+    rememberOrder({ code: CODE, outlet: 'matwona', tableToken: TOKEN, createdAt: new Date().toISOString() });
+    fetchMock.mockResolvedValue({ ...ORDER, serviceMode });
+    renderStatus();
+    const instruction = await screen.findByText(/Bayar di kasir sebesar/);
+    expect(instruction.textContent?.includes('pengambilan pager')).toBe(serviceMode === 'SELF_PICKUP_PAGER');
+    expect(screen.queryByText('Nomor Pager')).toBeNull();
+  });
+
+  it.each(['SELF_PICKUP_PAGER', 'TABLE_SERVICE', undefined] as const)('paid pager display follows mode %s', async (serviceMode) => {
+    rememberOrder({ code: CODE, outlet: 'matwona', tableToken: TOKEN, createdAt: new Date().toISOString() });
+    fetchMock.mockResolvedValue({ ...ORDER, serviceMode, paymentStatus: 'PAID', pagerNumber: 'P-017' });
+    renderStatus();
+    await screen.findByText('Sudah dibayar di kasir. Terima kasih!');
+    expect(Boolean(screen.queryByText('P-017'))).toBe(serviceMode === 'SELF_PICKUP_PAGER');
+    expect(screen.queryByText(/pengambilan pager/)).toBeNull();
+  });
+
+  it.each([null, '', '   '])('does not render an empty pager: %s', async (pagerNumber) => {
+    rememberOrder({ code: CODE, outlet: 'matwona', tableToken: TOKEN, createdAt: new Date().toISOString() });
+    fetchMock.mockResolvedValue({ ...ORDER, serviceMode: 'SELF_PICKUP_PAGER', paymentStatus: 'PAID', pagerNumber });
+    renderStatus();
+    await screen.findByText('Sudah dibayar di kasir. Terima kasih!');
+    expect(screen.queryByText('Nomor Pager')).toBeNull();
+  });
+
+  it('fetches the assigned pager after a payment event while the socket is connected', async () => {
+    rememberOrder({ code: CODE, outlet: 'matwona', tableToken: TOKEN, createdAt: new Date().toISOString() });
+    fetchMock.mockResolvedValue({ ...ORDER, serviceMode: 'SELF_PICKUP_PAGER' });
+    renderStatus();
+    await screen.findByText(/pengambilan pager/);
+    socket.emitFromServer('connect');
+    fetchMock.mockResolvedValue({ ...ORDER, serviceMode: 'SELF_PICKUP_PAGER', paymentStatus: 'PAID', pagerNumber: 'P-018' });
+    socket.emitFromServer(SocketEvent.PAYMENT_UPDATED, { orderCode: CODE, paymentStatus: 'PAID' });
+    expect(await screen.findByText('P-018')).toBeTruthy();
+    expect(screen.queryByText(/pengambilan pager/)).toBeNull();
+  });
+
+  it('cancelled orders do not ask the customer to pay or collect a pager', async () => {
+    rememberOrder({ code: CODE, outlet: 'matwona', tableToken: TOKEN, createdAt: new Date().toISOString() });
+    fetchMock.mockResolvedValue({ ...ORDER, serviceMode: 'SELF_PICKUP_PAGER', status: 'CANCELLED', pagerNumber: 'P-019' });
+    renderStatus();
+    await screen.findByText('Pesanan sudah dibatalkan.');
+    expect(screen.queryByText(/Bayar di kasir sebesar/)).toBeNull();
+    expect(screen.queryByText('Nomor Pager')).toBeNull();
   });
 });

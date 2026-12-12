@@ -253,7 +253,7 @@ export class RecommendationsService {
           const sourceMap = new Map(recs.map((r) => [r.menu_item_id, r.source]));
           const recIds = recs.map((r) => r.menu_item_id).filter((id) => !currentItemIds.includes(id));
           const items = await this.prisma.menuItem.findMany({
-            where: { id: { in: recIds }, isAvailable: true, isArchived: false },
+            where: { outletId, id: { in: recIds }, isAvailable: true, isArchived: false },
           });
           if (items.length) {
             return items.slice(0, 3).map((item) => {
@@ -296,7 +296,7 @@ export class RecommendationsService {
       const topIds = topItems.map((t) => t.menuItemId).filter(Boolean);
       if (topIds.length > 0) {
         const items = await this.prisma.menuItem.findMany({
-          where: { id: { in: topIds }, isAvailable: true, isArchived: false },
+          where: { outletId, id: { in: topIds }, isAvailable: true, isArchived: false },
         });
         if (items.length > 0) {
           return items.map((item) => ({

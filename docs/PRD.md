@@ -286,6 +286,8 @@ Fitur 14–19 ditambahkan dari diskusi mitra 24 Nov 2026 (`docs/notulen/`). "Seb
 
 > **Keputusan mitra (24 Nov 2026):** karena Matwona memakai layanan *self pick-up*, pelanggan harus ke kasir untuk mengambil pager, sehingga QRIS dari meja **dimatikan** untuk Matwona (`qris_enabled = false`). Fitur QRIS tetap dibangun lengkap agar bisa diaktifkan untuk outlet lain yang memakai pelayan/runner.
 
+> **Arahan PM untuk rilis FE1 (12 Des 2026):** opsi QRIS pada checkout pelanggan dikomentari sementara untuk semua pengaturan outlet. Checkout baru selalu mengirim `CASHIER`. Backend dan tampilan status pesanan QRIS lama tetap tersedia. Mengaktifkan kembali opsi checkout memerlukan perubahan kode terpisah; toggle outlet saja tidak mengaktifkannya selama penghentian sementara ini.
+
 **User Stories:**
 - Sebagai pelanggan, saya ingin membayar di kasir dengan menyebut kode pesanan, agar saya bisa memakai uang tunai dan langsung mengambil pager.
 - Sebagai pelanggan di outlet yang mengaktifkan QRIS, saya ingin membayar dengan QRIS langsung dari meja, agar tidak perlu ke kasir.
@@ -574,11 +576,11 @@ Admin juga mengaktifkan atau mematikan QRIS (`qris_enabled`). Pengaturan berlaku
 **Acceptance Criteria:**
 - [ ] Admin bisa mengubah `service_mode` dan `qris_enabled` dari halaman Pengaturan; perubahan langsung berlaku di menu publik (cache menu di-invalidate).
 - [ ] Bila `qris_enabled = false`, opsi QRIS tidak tampil di checkout dan server menolak pembayaran QRIS (lihat 2.2.3).
-- [ ] Pada mode `SELF_PICKUP_PAGER`, halaman status pesanan menampilkan instruksi "bayar di kasir dengan menyebut kode pesanan untuk pelunasan & pengambilan pager".
+- [x] Pada mode `SELF_PICKUP_PAGER`, halaman status pesanan menampilkan instruksi "bayar di kasir dengan menyebut kode pesanan untuk pelunasan & pengambilan pager". Mode layanan meja tidak menyebut pager (regresi FE1 12 Desember 2026).
 - [ ] Pada mode `SELF_PICKUP_PAGER`, pesanan bayar di kasir yang belum lunas tidak bisa dipindah ke `CONFIRMED`; aturan ini berada di `order-status.machine.ts`.
 - [ ] Kasir bisa mencatat nomor pager saat menandai lunas (opsional), dan nomor pager tampil di kartu pesanan, tiket dapur, dan halaman status pelanggan.
 
-**Status implementasi:** toggle QRIS, mode layanan, penolakan QRIS di server, dan instruksi di halaman status sudah ada. Aturan "lunas sebelum dikonfirmasi" dan nomor pager belum ada.
+**Status implementasi (12 Desember 2026):** toggle QRIS, mode layanan, penolakan QRIS di server, dan aturan lunas sebelum dikonfirmasi sudah tersedia. Nomor pager tersedia di DTO, form kasir, tiket, dan status pelanggan. Instruksi serta nomor pager pelanggan hanya tampil pada mode `SELF_PICKUP_PAGER`; event pembayaran memicu pengambilan ulang DTO publik untuk mengambil nomor pager terbaru. Opsi QRIS checkout sementara dikomentari sesuai arahan PM. Verifikasi lokal dan batasan deployment dicatat dalam laporan regresi FE1.
 
 ---
 

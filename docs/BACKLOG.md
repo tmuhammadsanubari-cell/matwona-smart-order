@@ -5,7 +5,15 @@ Kolom **Peran** mengikuti Lampiran C PRD: PM, SA (System Analyst), FE1 (UI/UX + 
 
 Prioritas: 🔴 Must · 🟡 Should · 🟢 Could
 
-## Progres FE1 — 29 November 2026
+## Progres FE1 — 12 Desember 2026
+
+Branch kerja FE1 disatukan ke `fajri`, mencakup seluruh ujung branch remote saat pemeriksaan 12 Desember: `main` (`740c554`), BE `irham` (`4cfd157`), FE2 (`a9bf3ea`), dan AI `dika` (`d6915a0`). Riwayat `feat/fajri-fe1-backlog` tetap termuat. [Laporan pemeriksaan FE1](qa/2026-12-12-fe1-regression.md) menjadi acuan terbaru untuk QA A4, F4, dan penghentian sementara QRIS checkout atas arahan PM. Deployment ditangani backend sesuai arahan Fajri.
+
+- QA A4: event impression/click/add memakai `source` tiap item dari API; perubahan AI sudah diintegrasikan dan dilengkapi tes regresi.
+- QRIS checkout: opsi dan ikon dikomentari; pesanan baru mengirim `CASHIER`, termasuk bila pengaturan API masih mengaktifkan QRIS.
+- QA F4 / FE1-03 (#128): instruksi dan nomor pager hanya pada `SELF_PICKUP_PAGER`; event pembayaran memuat ulang DTO publik untuk mengambil nomor pager terbaru.
+
+### Riwayat handoff 29 November 2026
 
 Implementasi ada di [PR #125](https://github.com/tmuhammadsanubari-cell/matwona-smart-order/pull/125) pada branch `feat/fajri-fe1-backlog`. Status rinci dan penanggung jawab ada di [GitHub Project](https://github.com/users/muhfajri24/projects/3). Checkbox task di bawah tetap terbuka sampai review, QA, dan Definition of Done selesai.
 
