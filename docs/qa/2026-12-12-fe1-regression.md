@@ -23,17 +23,24 @@ Semua remote di-fetch sebelum integrasi dan diperiksa ulang sebelum push. Seluru
 
 | Permintaan | Hasil |
 | --- | --- |
-| QA A4: jangan mencatat semua event keranjang sebagai `CART_ASSOCIATION` | Perbaikan dari AI diintegrasikan. `IMPRESSION`, `CLICK`, `ADD_TO_CART` memakai `item.source`, termasuk respons campuran; fallback ke sumber panel hanya untuk kontrak lama tanpa field sumber. Ditambah regresi FE dan API. |
+| QA A4: jangan mencatat semua event keranjang sebagai `CART_ASSOCIATION` | Perbaikan dari AI diintegrasikan. `IMPRESSION`, `CLICK`, `ADD_TO_CART` memakai `item.source`, termasuk respons campuran; fallback ke sumber panel hanya untuk kontrak lama tanpa field sumber. Ditambah regresi frontend untuk semua jenis event dan sumber campuran. |
 | Kegagalan metrik tidak menghambat pemesanan | Error API dan akses sessionStorage ditangkap; penambahan item tetap berjalan. |
 | QRIS checkout disembunyikan dengan komentar kode | Opsi dan ikon QRIS dikomentari. Semua checkout baru mengirim `CASHIER`, termasuk bila API mengirim `qrisEnabled=true` atau field belum tersedia. Mengaktifkannya kembali memerlukan perubahan kode. |
 | QA F4: teks pager mengikuti mode outlet | Instruksi pengambilan pager hanya untuk `SELF_PICKUP_PAGER` yang belum bayar dan belum batal. Mode `TABLE_SERVICE` dan field mode yang tidak tersedia mendapat instruksi kasir biasa. |
 | #128: nomor pager pelanggan | Blok Nomor Pager muncul hanya pada mode self pickup dengan nomor terisi. Nomor kosong/whitespace dan pesanan batal tidak menampilkan blok. |
 | Pembaruan pager realtime | Event publik tidak menyertakan pager. Setelah event pembayaran/status dengan kode pesanan yang sesuai, cache dipatch dan DTO publik dimuat ulang memakai token meja. |
-| Kesesuaian API rekomendasi | Lookup menu hasil AI/popularitas dibatasi `outletId`, selain filter tersedia/tidak terarsip. |
+
+## Batas perubahan FE1
+
+Atas arahan Fajri, seluruh edit tambahan di area AI/Data dan deployment pada commit `bd9c1ea` telah dibatalkan. Perubahan query rekomendasi dan dua tes backend tambahan juga dikembalikan ke baseline integrasi `ea94f94`. README umum, API, dan PRD dikembalikan ke baseline agar FE1 tidak mengubah status area anggota lain.
+
+Perubahan FE1 yang dipertahankan hanya komponen checkout, panel rekomendasi, status pelanggan, tes frontend, skrip regresi browser, dan catatan tugas FE1. Kode asli dari branch BE/FE2/AI yang sebelumnya digabung tetap termuat; itu adalah kontribusi pemilik area, bukan implementasi tambahan FE1. Acuan audit batas kode: `git diff ea94f94 -- apps/api apps/reco infra packages/shared tools` tidak menghasilkan perubahan.
+
+Temuan sumber data dan nama variabel deploy pada pemeriksaan sebelumnya diserahkan sebagai catatan untuk pemilik area; perubahan kode/panduan area tersebut tidak lagi dibawa sebagai pekerjaan FE1.
 
 ## Pengujian lokal
 
-Lingkungan: Windows, Node 24.13.0, pnpm 10.34.9, Python 3.12, PostgreSQL 16 dan Redis 7 melalui container pengujian terpisah.
+Lingkungan: Windows, Node 24.13.0 dan pnpm 10.34.9. Pemeriksaan akhir batas FE1 menjalankan lint/typecheck/unit test/build dan browser. E2E dengan PostgreSQL/Redis dijalankan CI; Docker lokal tidak dinyalakan kembali. Hasil migrasi/E2E lokal pada sesi awal dicatat sebagai bukti historis, bukan pemeriksaan data asli tim.
 
 | Pemeriksaan | Hasil |
 | --- | --- |
@@ -41,9 +48,9 @@ Lingkungan: Windows, Node 24.13.0, pnpm 10.34.9, Python 3.12, PostgreSQL 16 dan 
 | Lint shared/API/web | Lulus |
 | Typecheck shared/API/web | Lulus |
 | Unit/komponen web | 327 lulus |
-| Unit API | 265 lulus |
-| Migrasi database kosong | Keempat migrasi lulus |
-| E2E API + Postgres/Redis nyata | 65 lulus, 7 berkas |
+| Unit API | 263 lulus setelah tambahan backend FE1 dikembalikan |
+| Migrasi database kosong (sesi awal) | Keempat migrasi lulus |
+| E2E API + Postgres/Redis nyata | 65 tes; pemeriksaan akhir melalui CI |
 | Build produksi shared/API/web | Lulus |
 | Reco Python | 10 tes lulus; `ruff check` dan `ruff format --check` lulus |
 | Browser Chromium build produksi | 24 skenario lulus pada 360 dan 390 px; tanpa overflow horizontal atau page error JavaScript |

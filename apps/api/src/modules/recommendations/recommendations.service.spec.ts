@@ -150,42 +150,6 @@ describe('RecommendationsService', () => {
   });
 
   describe('getRecommendations fallback', () => {
-    it('preserves mixed AI sources and scopes menu lookup to the requested outlet', async () => {
-      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({ data: { recommendations: [
-          { menu_item_id: 'item-1', source: 'POPULAR_NOW', score: 1 },
-          { menu_item_id: 'item-2', source: 'CART_ASSOCIATION', score: 2 },
-        ] } }),
-      } as Response);
-      try {
-        const recs = await service.getRecommendations(outletId, []);
-        expect(recs.map(({ id, source }) => ({ id, source }))).toEqual([
-          { id: 'item-1', source: 'POPULAR_NOW' },
-          { id: 'item-2', source: 'CART_ASSOCIATION' },
-        ]);
-        expect(mockPrisma.menuItem.findMany).toHaveBeenCalledWith({
-          where: { outletId, id: { in: ['item-1', 'item-2'] }, isAvailable: true, isArchived: false },
-        });
-      } finally {
-        fetchSpy.mockRestore();
-      }
-    });
-
-    it('labels database popularity fallback as POPULAR_NOW within the same outlet', async () => {
-      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockRejectedValueOnce(new Error('offline'));
-      mockPrisma.orderItem.groupBy.mockResolvedValueOnce([{ menuItemId: 'item-1' }]);
-      try {
-        const recs = await service.getRecommendations(outletId, []);
-        expect(recs.every((item) => item.source === 'POPULAR_NOW')).toBe(true);
-        expect(mockPrisma.menuItem.findMany).toHaveBeenCalledWith({
-          where: { outletId, id: { in: ['item-1'] }, isAvailable: true, isArchived: false },
-        });
-      } finally {
-        fetchSpy.mockRestore();
-      }
-    });
-
     it('returns fallback items when reco microservice is unreachable', async () => {
       const recs = await service.getRecommendations(outletId, ['item-x']);
       expect(recs.length).toBeGreaterThan(0);
