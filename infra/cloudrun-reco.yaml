@@ -24,7 +24,7 @@ spec:
               value: "0.01"
             - name: RECO_MIN_CONFIDENCE
               value: "0.2"
-            # Pasang dari Secret Manager: RECO_DATABASE_URL, INTERNAL_API_KEY
+            # Pasang dari Secret Manager: RECO_DATABASE_URL, RECO_INTERNAL_KEY (sama dengan API)
           resources:
             limits:
               cpu: "1"

@@ -27,7 +27,7 @@ Dokumen ini menjelaskan cara men-deploy **NestJS API** & **FastAPI Reco** ke Goo
 | `TRUST_PROXY_HOPS` | `1` (Cloud Run load balancer) |
 | `POS_SYNC_ADAPTER` | `olsera-csv` (jalur sinkronisasi utama berbasis upload/unduh CSV) |
 | `PRINT_DISPATCH_MODE` | `agent` (wajib di Cloud Run agar tiket LAN dikirim lewat Socket.IO ke agen lokal) |
-| `RECO_SERVICE_URL` / `INTERNAL_API_KEY` | URL service `matwona-reco` dan kunci bersama untuk header `X-Internal-Key` |
+| `RECO_SERVICE_URL` / `RECO_INTERNAL_KEY` | URL service `matwona-reco` dan kunci bersama untuk header `X-Internal-Key`; nilai `RECO_INTERNAL_KEY` harus sama pada API, reco, dan pemanggil scheduler |
 | `MIDTRANS_SERVER_KEY` / `MIDTRANS_CLIENT_KEY` / `MIDTRANS_IS_PRODUCTION` | Opsional (QRIS dimatikan untuk Matwona, dapat diaktifkan per outlet) |
 | `CLOUDINARY_CLOUD_NAME` / `CLOUDINARY_API_KEY` / `CLOUDINARY_API_SECRET` | Untuk upload foto menu |
 
@@ -74,7 +74,7 @@ gcloud scheduler jobs create http matwona-reco-retrain \
   --time-zone "Asia/Jakarta" \
   --uri "https://<RECO_URL>/internal/train" \
   --http-method POST \
-  --headers "X-Internal-Key=<INTERNAL_API_KEY>"
+  --headers "X-Internal-Key=<RECO_INTERNAL_KEY>"
 ```
 
 ## 6. Agen Cetak Lokal di Outlet (S3-20)
