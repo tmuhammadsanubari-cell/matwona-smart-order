@@ -4,11 +4,13 @@ RUN corepack enable
 WORKDIR /repo
 
 FROM base AS build
+# Dummy URL khusus tahap build untuk prisma.config.ts saat prisma generate (tidak terbawa ke stage runtime).
+ENV DATABASE_URL=postgresql://build:build@localhost:5432/build
 COPY pnpm-workspace.yaml package.json pnpm-lock.yaml* ./
-COPY packages/shared/package.json packages/shared/
-COPY apps/api/package.json apps/api/
-RUN pnpm install --frozen-lockfile --filter api... || pnpm install --filter api...
 COPY packages/shared packages/shared
+COPY apps/api/package.json apps/api/prisma.config.ts apps/api/
+COPY apps/api/prisma apps/api/prisma
+RUN pnpm install --frozen-lockfile --filter api... || pnpm install --filter api...
 COPY apps/api apps/api
 RUN pnpm --filter shared build && pnpm --filter api prisma:generate && pnpm --filter api build
 
