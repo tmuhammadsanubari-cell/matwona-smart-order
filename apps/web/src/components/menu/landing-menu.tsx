@@ -2,10 +2,11 @@
 
 import Image from 'next/image';
 import { useEffect, useState } from 'react';
-import { MATWONA_CATALOG, formatRupiah, type CatalogItem, type CatalogSection, type PublicMenu } from 'shared';
+import { MATWONA_CATALOG, formatRupiah, type CatalogSection, type PublicMenu } from 'shared';
 import { Reveal } from '@/components/landing/reveal';
 import { BottomSheet } from '@/components/ui/bottom-sheet';
 import { apiFetch } from '@/lib/api';
+import { groupBySize, type LandingEntry } from '@/lib/landing-size-groups';
 
 const PRINTED_MENUS = [
   { title: 'Olahan Tuna & Alacarte', src: '/menu/menu-tuna.webp', width: 1600, height: 1131 },
@@ -41,7 +42,7 @@ function toCatalog(menu: PublicMenu): CatalogSection[] {
 export function LandingMenu() {
   const [query, setQuery] = useState('');
   const [liveCatalog, setLiveCatalog] = useState<CatalogSection[] | null>(null);
-  const [activeItem, setActiveItem] = useState<(CatalogItem & { category: string }) | null>(null);
+  const [activeItem, setActiveItem] = useState<(LandingEntry & { category: string }) | null>(null);
   const [artwork, setArtwork] = useState<(typeof PRINTED_MENUS)[number] | null>(null);
   const search = query.trim().toLocaleLowerCase('id');
   useEffect(() => {
@@ -52,11 +53,18 @@ export function LandingMenu() {
     return () => { active = false; };
   }, []);
   const catalog = liveCatalog ?? MATWONA_CATALOG;
-  const menuCount = catalog.reduce((count, section) => count + section.items.length, 0);
-  const sections = catalog.map((section) => ({
+  const grouped = catalog.map((section) => ({
+    id: section.id,
+    name: section.name,
+    items: groupBySize(section.items),
+  }));
+  const menuCount = grouped.reduce((count, section) => count + section.items.length, 0);
+  const sections = grouped.map((section) => ({
     ...section,
     items: section.items.filter((item) =>
-      `${item.name} ${item.description} ${section.name}`.toLocaleLowerCase('id').includes(search),
+      `${item.name} ${item.description} ${section.name} ${item.sizes.map((size) => size.label).join(' ')}`
+        .toLocaleLowerCase('id')
+        .includes(search),
     ),
   })).filter((section) => section.items.length > 0);
   const resultCount = sections.reduce((count, section) => count + section.items.length, 0);
@@ -148,7 +156,7 @@ export function LandingMenu() {
                 </div>
                 {section.items.map((item) => (
                   <button
-                    key={item.sku}
+                    key={item.key}
                     type="button"
                     onClick={() => setActiveItem({ ...item, category: section.name })}
                     className="group flex min-h-16 w-full items-start justify-between gap-3 border-b border-line py-4 text-left transition-colors hover:bg-cream/60"
@@ -167,9 +175,17 @@ export function LandingMenu() {
                       )}
                     </span>
                     <span className="flex shrink-0 flex-col items-end gap-1 pt-0.5">
+                      {item.sizes.length > 1 && (
+                        <span className="text-[10px] font-bold text-muted uppercase">Mulai</span>
+                      )}
                       <span className="font-mono text-sm font-bold whitespace-nowrap text-primary">
-                        {formatRupiah(item.price)}
+                        {formatRupiah(item.minPrice)}
                       </span>
+                      {item.sizes.length > 1 && (
+                        <span className="text-[11px] font-semibold text-muted">
+                          {item.sizes.length} ukuran
+                        </span>
+                      )}
                       <span
                         aria-hidden="true"
                         className="text-xs font-semibold text-muted group-hover:text-primary"
@@ -241,11 +257,31 @@ export function LandingMenu() {
             )}
             <div className="flex flex-wrap items-center justify-between gap-3">
               <span className="text-xs font-bold text-primary">{activeItem.category}</span>
-              <span className="text-xl font-extrabold text-primary">
-                {formatRupiah(activeItem.price)}
-              </span>
+              {activeItem.sizes.length === 1 && (
+                <span className="text-xl font-extrabold text-primary">
+                  {formatRupiah(activeItem.minPrice)}
+                </span>
+              )}
             </div>
             <p className="text-sm leading-relaxed text-muted">{activeItem.description}</p>
+            {activeItem.sizes.length > 1 && (
+              <div>
+                <h3 className="text-sm font-bold text-ink">Pilihan ukuran</h3>
+                <ul className="mt-2 divide-y divide-line rounded-control border border-line">
+                  {activeItem.sizes.map((size) => (
+                    <li
+                      key={size.sku}
+                      className="flex min-h-12 items-center justify-between gap-3 px-4 py-2"
+                    >
+                      <span className="text-sm font-semibold text-ink">{size.label}</span>
+                      <span className="font-mono text-sm font-bold whitespace-nowrap text-primary">
+                        {formatRupiah(size.price)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
             {activeItem.spicy && (
               <span className="w-fit rounded-full bg-danger-soft px-3 py-1 text-xs font-bold text-danger-strong">
                 Pilihan pedas
