@@ -1,0 +1,14 @@
+.git
+.env
+.env.*
+!.env.example
+node_modules
+**/node_modules
+**/.next
+**/dist
+apps/reco/.venv
+apps/reco/.pytest_cache
+apps/reco/__pycache__
+**/__pycache__
+docs
+*.log

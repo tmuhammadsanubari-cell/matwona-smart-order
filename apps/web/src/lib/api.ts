@@ -5,6 +5,14 @@ import { resolveDevUrl } from './dev-url';
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000/api';
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
+function getApiBaseUrl(): string {
+  // Di server Next.js (SSR dalam Docker), pakai API_INTERNAL_URL (mis. http://api:8080/api) agar tidak hairpin NAT.
+  if (typeof window === 'undefined' && process.env.API_INTERNAL_URL) {
+    return process.env.API_INTERNAL_URL;
+  }
+  return resolveDevUrl(API_URL);
+}
+
 export class ApiClientError extends Error {
   constructor(
     public readonly status: number,
@@ -37,7 +45,7 @@ export async function apiFetch<T>(
   const csrf = SAFE_METHODS.has((rest.method ?? 'GET').toUpperCase()) ? undefined : readCookie(AUTH_COOKIE.CSRF);
   // FormData (unggah foto): Content-Type multipart + boundary diisi browser, jangan ditimpa JSON.
   const isForm = typeof FormData !== 'undefined' && rest.body instanceof FormData;
-  const res = await fetch(`${resolveDevUrl(API_URL)}${path}`, {
+  const res = await fetch(`${getApiBaseUrl()}${path}`, {
     credentials: 'include',
     ...rest,
     headers: {

@@ -1,6 +1,7 @@
 import type { NextConfig } from 'next';
 
 const nextConfig: NextConfig = {
+  output: 'standalone',
   transpilePackages: ['shared'],
   // Hanya untuk `next dev`: izinkan HP di jaringan lokal (Wi-Fi/hotspot laptop) memuat JS & HMR
   // saat uji tampilan mobile. Tidak berpengaruh pada build produksi.

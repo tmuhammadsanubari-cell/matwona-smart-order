@@ -20,4 +20,4 @@ COPY --from=build --chown=node:node /repo /repo
 USER node
 WORKDIR /repo/apps/api
 EXPOSE 8080
-CMD ["sh", "-c", "if [ \"$RUN_MIGRATIONS_ON_START\" = \"true\" ]; then npx prisma migrate deploy; fi && exec node dist/main.js"]
+CMD ["sh", "-c", "if [ \"$RUN_MIGRATIONS_ON_START\" = \"true\" ]; then pnpm exec prisma migrate deploy; fi && exec node dist/main.js"]
