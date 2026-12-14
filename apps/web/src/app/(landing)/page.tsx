@@ -6,51 +6,55 @@ import { WhatsappButton } from '@/components/landing/whatsapp-button';
 import { LandingMenu } from '@/components/menu/landing-menu';
 import { ActivePromos } from '@/components/menu/active-promos';
 import { Logo } from '@/components/ui';
+import {
+  buildFaqJsonLd,
+  buildRestaurantJsonLd,
+  buildWebsiteJsonLd,
+  getSiteUrl,
+  MATWONA_FAQS,
+  serializeJsonLd,
+  SITE_DESCRIPTION,
+  SITE_TITLE,
+} from '@/lib/seo';
 
 export const revalidate = 300;
 
-const siteUrl = process.env.NEXT_PUBLIC_SITE_URL?.trim();
-const description =
-  'Matwona Bandung menyajikan olahan tuna segar, ayam kampung, dan minuman. Lihat menu, jam buka, lokasi, serta hubungi outlet lewat WhatsApp.';
+const siteUrl = getSiteUrl();
 
 export const metadata: Metadata = {
-  title: 'Matwona Bandung | Tuna dan Ayam Kampung',
-  description,
-  alternates: siteUrl ? { canonical: siteUrl } : undefined,
+  title: { absolute: SITE_TITLE },
+  description: SITE_DESCRIPTION,
+  alternates: {
+    canonical: '/',
+    languages: { 'id-ID': '/' },
+  },
   openGraph: {
-    title: 'Matwona Bandung | Tuna dan Ayam Kampung',
-    description,
+    title: SITE_TITLE,
+    description: SITE_DESCRIPTION,
     type: 'website',
     locale: 'id_ID',
     siteName: 'Matwona',
-    ...(siteUrl ? { url: siteUrl, images: [{ url: new URL('/menu/tuna-matah-reguler.png', siteUrl).toString(), alt: 'Menu olahan tuna Matwona' }] } : {}),
+    url: `${siteUrl}/`,
+    images: [
+      {
+        url: `${siteUrl}/og-matwona.png`,
+        width: 1200,
+        height: 630,
+        alt: 'Matwona Bandung — Olahan Tuna Segar & Ayam Kampung Jl. Palasari No. 22',
+      },
+    ],
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: SITE_TITLE,
+    description: SITE_DESCRIPTION,
+    images: [`${siteUrl}/og-matwona.png`],
   },
 };
 
-const restaurant = {
-  '@context': 'https://schema.org',
-  '@type': 'Restaurant',
-  name: 'Matwona',
-  description,
-  image: siteUrl ? new URL('/menu/tuna-matah-reguler.png', siteUrl).toString() : undefined,
-  url: siteUrl || undefined,
-  telephone: '+62 851-3983-9347',
-  servesCuisine: ['Olahan tuna', 'Ayam kampung'],
-  address: {
-    '@type': 'PostalAddress',
-    streetAddress: 'Jl. Palasari No. 22, Malabar, Kec. Lengkong',
-    addressLocality: 'Bandung',
-    addressRegion: 'Jawa Barat',
-    postalCode: '40262',
-    addressCountry: 'ID',
-  },
-  openingHoursSpecification: {
-    '@type': 'OpeningHoursSpecification',
-    dayOfWeek: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'],
-    opens: '11:00',
-    closes: '21:00',
-  },
-};
+const restaurant = buildRestaurantJsonLd(siteUrl);
+const website = buildWebsiteJsonLd(siteUrl);
+const faqSchema = buildFaqJsonLd();
 
 export default function LandingPage() {
   return (
@@ -60,7 +64,9 @@ export default function LandingPage() {
       data-page-kind="place"
       className="min-h-screen bg-[#FFFFCA] text-[#1F2A24] antialiased selection:bg-[#106F4D] selection:text-[#FFFFCA]"
     >
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(restaurant).replace(/</g, '\\u003c') }} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(restaurant) }} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(website) }} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(faqSchema) }} />
       {/* Sticky Editorial Header */}
       <header className="sticky top-0 z-40 border-b border-[#106F4D]/15 bg-[#FFFFCA]/95 backdrop-blur-md">
         <div className="mx-auto flex h-18 max-w-6xl items-center justify-between gap-6 px-4 sm:px-6">
@@ -470,6 +476,38 @@ export default function LandingPage() {
               </div>
             </Reveal>
           </div>
+        </div>
+      </section>
+
+      {/* Pertanyaan Umum (FAQ) — membantu calon pengunjung & SEO pencarian lokal */}
+      <section id="faq" className="scroll-mt-36 mx-auto max-w-6xl px-4 pb-20 sm:px-6">
+        <Reveal className="flex flex-col items-center gap-2 text-center">
+          <span className="text-xs font-black tracking-widest uppercase text-[#106F4D]">
+            Informasi Pengunjung
+          </span>
+          <h2 className="text-3xl font-extrabold text-[#1F2A24] sm:text-4xl">Pertanyaan Umum</h2>
+        </Reveal>
+
+        <div className="mx-auto mt-8 flex max-w-3xl flex-col gap-3">
+          {MATWONA_FAQS.map((faq) => (
+            <details
+              key={faq.question}
+              className="group rounded-2xl border border-[#106F4D]/20 bg-white px-5 py-4 shadow-xs"
+            >
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-4 text-sm font-extrabold text-[#1F2A24] sm:text-base">
+                <span>{faq.question}</span>
+                <span
+                  aria-hidden="true"
+                  className="shrink-0 text-lg font-bold text-[#106F4D] transition-transform group-open:rotate-45"
+                >
+                  +
+                </span>
+              </summary>
+              <p className="mt-3 border-t border-[#E2E7D8] pt-3 text-sm leading-relaxed text-[#5B6B62]">
+                {faq.answer}
+              </p>
+            </details>
+          ))}
         </div>
       </section>
 

@@ -86,6 +86,7 @@ services:
         NEXT_PUBLIC_SOCKET_URL: ${NEXT_PUBLIC_SOCKET_URL:-https://matwona.com/realtime}
         NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-https://matwona.com}
         NEXT_PUBLIC_OUTLET_SLUG: ${NEXT_PUBLIC_OUTLET_SLUG:-matwona}
+        NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION: ${NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION:-}
     restart: unless-stopped
     environment:
       NODE_ENV: production
@@ -96,6 +97,7 @@ services:
       NEXT_PUBLIC_SOCKET_URL: ${NEXT_PUBLIC_SOCKET_URL:-https://matwona.com/realtime}
       NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-https://matwona.com}
       NEXT_PUBLIC_OUTLET_SLUG: ${NEXT_PUBLIC_OUTLET_SLUG:-matwona}
+      NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION: ${NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION:-}
       NODE_OPTIONS: "--max-old-space-size=256"
     depends_on:
       api:

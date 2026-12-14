@@ -14,10 +14,18 @@ describe('LandingPage (FR-012)', () => {
   it('renders ISR metadata and Restaurant structured data for the outlet', () => {
     render(<LandingPage />);
     expect(revalidate).toBe(300);
-    expect(metadata.title).toBe('Matwona Bandung | Tuna dan Ayam Kampung');
-    const structured = JSON.parse(document.querySelector('script[type="application/ld+json"]')!.textContent!);
+    expect(metadata.title).toEqual({ absolute: 'Matwona Bandung | Olahan Tuna Segar & Ayam Kampung Palasari' });
+    const scripts = Array.from(document.querySelectorAll('script[type="application/ld+json"]')).map((el) =>
+      JSON.parse(el.textContent!),
+    );
+    expect(scripts).toHaveLength(3);
+    const [structured, website, faq] = scripts;
     expect(structured).toMatchObject({ '@type': 'Restaurant', name: 'Matwona', telephone: '+62 851-3983-9347' });
     expect(structured.address.streetAddress).toContain('Jl. Palasari No. 22');
+    expect(structured.hasMenu.hasMenuSection.length).toBeGreaterThanOrEqual(9);
+    expect(website).toMatchObject({ '@type': 'WebSite', name: 'Matwona' });
+    expect(faq).toMatchObject({ '@type': 'FAQPage' });
+    expect(faq.mainEntity.length).toBeGreaterThanOrEqual(4);
   });
   it('does not link to the ordering system or staff pages', () => {
     render(<LandingPage />);

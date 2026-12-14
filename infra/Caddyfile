@@ -5,6 +5,13 @@ www.matwona.com {
 matwona.com {
 	encode zstd gzip
 
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
 	# NestJS HTTP API, Socket.IO realtime (/socket.io & /realtime), dan health probe
 	handle /api/* {
 		reverse_proxy api:8080
