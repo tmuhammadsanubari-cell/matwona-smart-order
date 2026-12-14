@@ -42,11 +42,6 @@ export const ADMIN_NAV: NavItem[] = [
     href: '/admin/sync',
     icon: 'M4 12a8 8 0 0 1 14-5.3L20 9M20 4v5h-5M20 12a8 8 0 0 1-14 5.3L4 15M4 20v-5h5',
   },
-  {
-    label: 'Uji API Olsera',
-    href: '/admin/olsera-test',
-    icon: 'M9 3h6M10 3v5l-4.5 9A2 2 0 0 0 7.3 20h9.4a2 2 0 0 0 1.8-3L14 8V3',
-  },
   { label: 'Rekomendasi AI', href: '/admin/recommendations', icon: 'M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z' },
   {
     label: 'Staf',

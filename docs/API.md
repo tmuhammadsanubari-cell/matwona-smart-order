@@ -247,7 +247,7 @@ Catatan implementasi (S3-05):
 | ✅ | POST | `/pos-sync/olsera-test/probe` | ADMIN |
 
 Catatan implementasi (upload data CSV sebagai jalur utama + konsol uji Olsera opsional):
-- **Keputusan arsitektur (9 Des 2026):** sinkronisasi POS menggunakan **upload/unduh data CSV** (`POS_SYNC_ADAPTER=olsera-csv`) sebagai jalur utama (tidak bergantung pada Olsera API key). Konsol uji read-only `olsera-test/*` tetap dipertahankan sebagai utilitas opsional.
+- **Keputusan arsitektur (9–14 Des 2026):** sinkronisasi POS menggunakan **upload/unduh data CSV/Excel** (`POS_SYNC_ADAPTER=olsera-csv`) sebagai jalur utama (tidak bergantung pada Olsera API key). Halaman UI `/admin/olsera-test` dihapus dari dashboard admin agar owner fokus ke `/admin/sync`, sedangkan endpoint read-only `olsera-test/*` di backend tetap dipertahankan untuk Postman/pengujian opsional bila approval Olsera keluar di v1.1.
 - Mendukung auto-deteksi delimiter `,`, `;` (Excel Indonesia), dan `\t`, serta file hingga 10 MB.
 - `GET /pos-sync/template?entity=product|transaction` mengunduh template CSV UTF-8 (BOM) siap isi, termasuk kolom varian (`variant_group`, `variant_label`, `spice_level`, S3-26).
 - `PUT /pos-sync/mapping` divalidasi `savePosMappingSchema` (`""` = kolom diabaikan; mendukung field produk + varian maupun `HISTORY_IMPORT`).
