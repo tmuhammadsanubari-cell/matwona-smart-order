@@ -156,6 +156,12 @@ export function AdminShell({ title, children }: AdminShellProps) {
               <span className="text-xs text-cream">Admin</span>
             </div>
           </div>
+          <Link
+            href="/account/setup"
+            className="inline-flex min-h-10 items-center justify-center rounded-control border border-cream/30 px-3 text-xs font-bold text-cream hover:bg-cream/15"
+          >
+            Keamanan Akun
+          </Link>
           <Button variant="inverse" fullWidth onClick={() => void session.logout()}>
             Keluar
           </Button>
@@ -167,9 +173,17 @@ export function AdminShell({ title, children }: AdminShellProps) {
         <header className="bg-primary lg:hidden">
           <div className="flex items-center justify-between gap-2 px-4 py-3">
             {brand}
-            <Button variant="inverse" onClick={() => void session.logout()}>
-              Keluar
-            </Button>
+            <div className="flex items-center gap-2">
+              <Link
+                href="/account/setup"
+                className="inline-flex min-h-10 items-center rounded-control border border-cream/30 px-3 text-xs font-bold text-cream hover:bg-cream/15"
+              >
+                Keamanan
+              </Link>
+              <Button variant="inverse" onClick={() => void session.logout()}>
+                Keluar
+              </Button>
+            </div>
           </div>
           <nav aria-label="Navigasi admin (ringkas)" className="flex gap-2 overflow-x-auto px-4 pb-3 [scrollbar-width:none]">
             {ADMIN_NAV.filter((item) => !item.task).map((item) => (

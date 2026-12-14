@@ -3,7 +3,7 @@ import type { ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { AUTH_COOKIE, AuthUser, ErrorCode, UserRole } from 'shared';
 import { AppException } from '../../../common/app.exception.js';
-import { IS_PUBLIC_KEY, ROLES_KEY } from '../../../common/decorators/auth.decorators.js';
+import { ALLOW_DURING_SETUP_KEY, IS_PUBLIC_KEY, ROLES_KEY } from '../../../common/decorators/auth.decorators.js';
 import type { AuthService } from '../auth.service.js';
 import { CsrfGuard } from './csrf.guard.js';
 import { JwtAuthGuard } from './jwt-auth.guard.js';
@@ -80,6 +80,23 @@ describe('JwtAuthGuard', () => {
   it('menolak token tidak valid', async () => {
     const { ctx } = context({ cookies: { [AUTH_COOKIE.ACCESS]: 'palsu' } });
     await expect(guard.canActivate(ctx)).rejects.toMatchObject({ code: ErrorCode.UNAUTHORIZED });
+  });
+
+  it('menolak endpoint biasa dengan ACCOUNT_SETUP_REQUIRED bila akun belum selesai setup, tetapi mengizinkan @AllowDuringSetup()', async () => {
+    const setupAuth = {
+      verifyAccessToken: vi.fn(async () => ({ ...cashier, mustChangePassword: true })),
+    } as unknown as AuthService;
+    const setupGuard = new JwtAuthGuard(new Reflector(), setupAuth);
+
+    await expect(
+      setupGuard.canActivate(context({ cookies: { [AUTH_COOKIE.ACCESS]: 'valid' } }).ctx),
+    ).rejects.toMatchObject({ code: ErrorCode.ACCOUNT_SETUP_REQUIRED });
+
+    await expect(
+      setupGuard.canActivate(
+        context({ cookies: { [AUTH_COOKIE.ACCESS]: 'valid' } }, { [ALLOW_DURING_SETUP_KEY]: true }).ctx,
+      ),
+    ).resolves.toBe(true);
   });
 });
 

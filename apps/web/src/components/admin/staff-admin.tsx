@@ -17,6 +17,8 @@ export interface StaffUser {
   email: string;
   role: 'ADMIN' | 'CASHIER';
   isActive: boolean;
+  mfaEnabled?: boolean;
+  mustChangePassword?: boolean;
   lastLoginAt: string | null;
   createdAt: string;
 }
@@ -79,7 +81,7 @@ function AddStaffSheet({ onClose, onCreated }: { onClose: () => void; onCreated:
         <Input
           label="Email Login"
           type="email"
-          placeholder="kasir@matwona.local"
+          placeholder="nama@email.com"
           value={email}
           onChange={(e) => setEmail(e.target.value)}
           error={fieldErrors.email}
@@ -88,7 +90,7 @@ function AddStaffSheet({ onClose, onCreated }: { onClose: () => void; onCreated:
           label="Password (Opsional)"
           type="password"
           autoComplete="new-password"
-          hint={`Minimal 8 karakter. Bila dikosongkan, password awal ${DEFAULT_PASSWORD[role]}.`}
+          hint={`Password sementara, staf wajib menggantinya saat login pertama. Bila dikosongkan: ${DEFAULT_PASSWORD[role]}.`}
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           error={fieldErrors.password}
@@ -141,7 +143,7 @@ function ResetPasswordSheet({ user, onClose, onDone }: { user: StaffUser; onClos
           label="Password baru"
           type="password"
           autoComplete="new-password"
-          hint="Minimal 8 karakter. Staf akan keluar dari semua perangkat."
+          hint="Password sementara. Staf keluar dari semua perangkat dan wajib menggantinya saat login."
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           error={invalid}
@@ -167,6 +169,7 @@ export function StaffAdmin() {
   const [adding, setAdding] = useState(false);
   const [resetting, setResetting] = useState<StaffUser | null>(null);
   const [deleting, setDeleting] = useState<StaffUser | null>(null);
+  const [resettingMfa, setResettingMfa] = useState<StaffUser | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
 
   const reload = () => void queryClient.invalidateQueries({ queryKey: ['staff'] });
@@ -185,6 +188,15 @@ export function StaffAdmin() {
     onSuccess: (_, user) => {
       setDeleting(null);
       setNotice({ tone: 'success', text: `Akun ${user.name} dihapus.` });
+      reload();
+    },
+  });
+
+  const resetMfa = useMutation({
+    mutationFn: (user: StaffUser) => staffFetch(`/staff/${user.id}/mfa/reset`, { method: 'PATCH' }),
+    onSuccess: (_, user) => {
+      setResettingMfa(null);
+      setNotice({ tone: 'success', text: `2FA ${user.name} direset. Staf mendaftar ulang saat login berikutnya.` });
       reload();
     },
   });
@@ -241,8 +253,10 @@ export function StaffAdmin() {
                   <td className="lg:px-5 lg:py-4">
                     <Badge tone={u.role === 'ADMIN' ? 'primary' : 'info'}>{u.role === 'ADMIN' ? 'Administrator' : 'Kasir / Staf'}</Badge>
                   </td>
-                  <td className="lg:px-5 lg:py-4">
-                    <Badge tone={u.isActive ? 'success' : 'neutral'}>{u.isActive ? 'Aktif' : 'Nonaktif'}</Badge>
+                  <td className="flex flex-wrap gap-1.5 lg:table-cell lg:px-5 lg:py-4">
+                    <Badge tone={u.isActive ? 'success' : 'neutral'}>{u.isActive ? 'Aktif' : 'Nonaktif'}</Badge>{' '}
+                    {u.mfaEnabled && <Badge tone="primary">2FA</Badge>}{' '}
+                    {u.mustChangePassword && <Badge tone="warning">Wajib ganti password</Badge>}
                   </td>
                   <td className="text-xs font-semibold whitespace-nowrap text-muted lg:px-5 lg:py-4">
                     {u.lastLoginAt ? formatLastLogin(u.lastLoginAt) : 'Belum pernah login'}
@@ -260,6 +274,11 @@ export function StaffAdmin() {
                       <Button variant="secondary" onClick={() => setResetting(u)}>
                         Reset Password
                       </Button>
+                      {u.mfaEnabled && (
+                        <Button variant="secondary" onClick={() => setResettingMfa(u)}>
+                          Reset 2FA
+                        </Button>
+                      )}
                       <Button variant="danger-ghost" aria-label={`Hapus ${u.name}`} onClick={() => setDeleting(u)}>
                         Hapus
                       </Button>
@@ -307,6 +326,20 @@ export function StaffAdmin() {
         }}
       >
         <p className="text-sm">Akun yang dihapus tidak bisa dikembalikan. Untuk menghentikan akses sementara, pakai Nonaktifkan.</p>
+      </ConfirmSheet>
+      <ConfirmSheet
+        open={resettingMfa !== null}
+        title={`Reset 2FA ${resettingMfa?.name ?? ''}?`}
+        confirmLabel="Reset 2FA"
+        busy={resetMfa.isPending}
+        error={resetMfa.isError ? errorText(resetMfa.error, 'Gagal mereset 2FA.') : null}
+        onConfirm={() => resettingMfa && resetMfa.mutate(resettingMfa)}
+        onClose={() => {
+          setResettingMfa(null);
+          resetMfa.reset();
+        }}
+      >
+        <p className="text-sm">Pakai bila HP staf hilang/ganti. Staf keluar dari semua perangkat dan harus memindai QR baru saat login.</p>
       </ConfirmSheet>
     </div>
   );

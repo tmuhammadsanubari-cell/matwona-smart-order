@@ -1,9 +1,9 @@
 import { CanActivate, ExecutionContext, Inject, Injectable } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import type { Request } from 'express';
-import { AUTH_COOKIE, ErrorCode } from 'shared';
+import { AUTH_COOKIE, ErrorCode, needsAccountSetup } from 'shared';
 import { AppException } from '../../../common/app.exception.js';
-import { IS_PUBLIC_KEY } from '../../../common/decorators/auth.decorators.js';
+import { ALLOW_DURING_SETUP_KEY, IS_PUBLIC_KEY } from '../../../common/decorators/auth.decorators.js';
 import type { AuthenticatedRequest } from '../../../common/decorators/current-user.decorator.js';
 import { AuthService } from '../auth.service.js';
 
@@ -32,7 +32,19 @@ export class JwtAuthGuard implements CanActivate {
     if (!token) {
       throw new AppException(ErrorCode.UNAUTHORIZED, 'Silakan login terlebih dahulu.');
     }
-    (req as AuthenticatedRequest).user = await this.auth.verifyAccessToken(token);
+    const user = await this.auth.verifyAccessToken(token);
+    (req as AuthenticatedRequest).user = user;
+
+    const allowDuringSetup = this.reflector.getAllAndOverride<boolean>(ALLOW_DURING_SETUP_KEY, [
+      ctx.getHandler(),
+      ctx.getClass(),
+    ]);
+    if (!allowDuringSetup && needsAccountSetup(user)) {
+      throw new AppException(
+        ErrorCode.ACCOUNT_SETUP_REQUIRED,
+        'Selesaikan pengaturan keamanan akun terlebih dahulu.',
+      );
+    }
     return true;
   }
 }

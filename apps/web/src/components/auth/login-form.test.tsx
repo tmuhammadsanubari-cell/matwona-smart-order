@@ -79,6 +79,34 @@ describe('Login staf (FR-009)', () => {
     expect((await screen.findByRole('alert')).textContent).toContain('Akun terkunci');
     expect(replace).not.toHaveBeenCalled();
   });
+
+  it('akun yang wajib setup diarahkan ke /account/setup', async () => {
+    fetchMock.mockResolvedValue({
+      user: { ...session('ADMIN').user, mustChangePassword: true, emailChangeRequired: true, mfaSetupRequired: true },
+      csrfToken: 'c',
+    });
+    renderLogin();
+    fill('admin@matwona.local', 'Admin123!');
+    await waitFor(() => expect(replace).toHaveBeenCalledWith('/account/setup?next=%2Fadmin'));
+  });
+
+  it('akun ber-2FA menampilkan langkah kode verifikasi lalu menyelesaikan login', async () => {
+    fetchMock
+      .mockResolvedValueOnce({ mfaRequired: true, mfaToken: 'mfa-tok-1' })
+      .mockResolvedValueOnce(session('ADMIN'));
+    renderLogin();
+    fill('owner@matwona.com', 'PasswordKuat123');
+
+    expect((await screen.findByRole('heading', { level: 1 })).textContent).toBe('Verifikasi 2 Faktor');
+    fireEvent.change(screen.getByLabelText('Kode verifikasi'), { target: { value: '654321' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Verifikasi' }));
+
+    await waitFor(() => expect(replace).toHaveBeenCalledWith('/admin'));
+    expect(fetchMock).toHaveBeenLastCalledWith('/auth/login/mfa', {
+      method: 'POST',
+      body: JSON.stringify({ mfaToken: 'mfa-tok-1', code: '654321' }),
+    });
+  });
 });
 
 describe('Login staf — tampilan (desain K1)', () => {

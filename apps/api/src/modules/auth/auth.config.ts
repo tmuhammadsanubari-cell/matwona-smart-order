@@ -12,6 +12,13 @@ export interface AuthConfig {
   cookieSecure: boolean;
   /** Domain cookie, mis. `.matwona.id` agar web & api di subdomain berbeda bisa berbagi cookie. */
   cookieDomain?: string;
+  /**
+   * Paksa keamanan akun (default: aktif di produksi): password default wajib diganti saat login,
+   * email placeholder (@*.local) wajib diganti, dan admin wajib 2FA.
+   */
+  enforceAccountSecurity?: boolean;
+  /** Bahan kunci enkripsi secret TOTP. Default diturunkan dari JWT_ACCESS_SECRET. */
+  totpEncryptionKey?: string;
 }
 
 /** Batas lockout login (FR-009): 5 gagal berturut-turut → kunci 15 menit. */
@@ -36,5 +43,9 @@ export function loadAuthConfig(env: NodeJS.ProcessEnv = process.env): AuthConfig
     bcryptCost: Number(env.BCRYPT_COST ?? 12),
     cookieSecure: env.COOKIE_SECURE ? env.COOKIE_SECURE === 'true' : env.NODE_ENV === 'production',
     cookieDomain: env.COOKIE_DOMAIN || undefined,
+    enforceAccountSecurity: env.AUTH_ENFORCE_ACCOUNT_SECURITY
+      ? env.AUTH_ENFORCE_ACCOUNT_SECURITY === 'true'
+      : env.NODE_ENV === 'production',
+    totpEncryptionKey: env.TOTP_ENCRYPTION_KEY || undefined,
   };
 }

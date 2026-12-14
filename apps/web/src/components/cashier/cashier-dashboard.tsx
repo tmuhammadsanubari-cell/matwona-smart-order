@@ -4,6 +4,7 @@ import { AttendancePinModal } from './attendance-pin-modal';
 import { StockCheckSheet, useCashierOperationalInfo } from './stock-check-sheet';
 
 import { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import type { PrintTicketsEvent, StaffOrderDto, StockReminderEvent } from 'shared';
 import { useStaffSession } from '@/components/auth/use-staff-session';
@@ -253,6 +254,14 @@ export function CashierDashboard({ embedded = false }: { embedded?: boolean } = 
             </span>
             <span className="max-sm:sr-only">{session.user.name}</span>
           </span>
+        )}
+        {!embedded && (
+          <Link
+            href="/account/setup"
+            className="inline-flex min-h-10 items-center rounded-control border border-cream/30 px-3 text-xs font-bold text-cream hover:bg-cream/15"
+          >
+            Keamanan
+          </Link>
         )}
         {!embedded && (
           <Button variant="inverse" onClick={() => void session.logout()}>

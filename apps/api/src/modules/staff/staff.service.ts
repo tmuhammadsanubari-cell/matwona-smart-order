@@ -17,6 +17,8 @@ export interface StaffDto {
   role: 'ADMIN' | 'CASHIER';
   isActive: boolean;
   hasPin?: boolean;
+  mfaEnabled?: boolean;
+  mustChangePassword?: boolean;
   lastLoginAt: Date | null;
   createdAt: Date;
 }
@@ -28,6 +30,8 @@ const staffSelect = {
   role: true,
   isActive: true,
   pinHash: true,
+  totpEnabled: true,
+  mustChangePassword: true,
   lastLoginAt: true,
   createdAt: true,
 } as const;
@@ -39,6 +43,8 @@ const toStaffDto = (u: {
   role: 'ADMIN' | 'CASHIER';
   isActive: boolean;
   pinHash?: string | null;
+  totpEnabled?: boolean;
+  mustChangePassword?: boolean;
   lastLoginAt: Date | null;
   createdAt: Date;
 }): StaffDto => ({
@@ -48,6 +54,8 @@ const toStaffDto = (u: {
   role: u.role,
   isActive: u.isActive,
   hasPin: Boolean(u.pinHash),
+  mfaEnabled: Boolean(u.totpEnabled),
+  mustChangePassword: Boolean(u.mustChangePassword),
   lastLoginAt: u.lastLoginAt,
   createdAt: u.createdAt,
 });
@@ -97,6 +105,8 @@ export class StaffService {
         ...(pinHash ? { pinHash } : {}),
         role: data.role,
         isActive: true,
+        // Password dari admin hanya sementara: staf wajib menggantinya saat login pertama.
+        mustChangePassword: true,
       },
       select: staffSelect,
     });
@@ -148,7 +158,7 @@ export class StaffService {
     const passwordHash = await bcrypt.hash(newPassword, resolveBcryptCost());
     await this.prisma.user.update({
       where: { id: userId },
-      data: { passwordHash },
+      data: { passwordHash, mustChangePassword: true, failedLoginCount: 0, lockedUntil: null },
     });
 
     // Revoke semua refresh token lama agar pengguna harus login dengan password baru
@@ -156,7 +166,25 @@ export class StaffService {
       where: { userId },
     });
 
-    return { message: 'Password staf berhasil direset.' };
+    return { message: 'Password staf berhasil direset. Staf wajib menggantinya saat login berikutnya.' };
+  }
+
+  /** Reset 2FA staf (mis. HP hilang). Staf mendaftar ulang 2FA saat login berikutnya. */
+  async resetMfa(outletId: string, userId: string, currentUserId: string): Promise<StaffDto> {
+    if (userId === currentUserId) {
+      throw new AppException(ErrorCode.VALIDATION_ERROR, 'Tidak dapat mereset 2FA akun sendiri. Minta admin lain.');
+    }
+    const user = await this.prisma.user.findFirst({ where: { id: userId, outletId } });
+    if (!user) {
+      throw new AppException(ErrorCode.NOT_FOUND, 'Staf tidak ditemukan.');
+    }
+    const updated = await this.prisma.user.update({
+      where: { id: userId },
+      data: { totpEnabled: false, totpSecret: null, totpLastStep: null, totpRecoveryCodes: [] },
+      select: staffSelect,
+    });
+    await this.prisma.refreshToken.deleteMany({ where: { userId } });
+    return toStaffDto(updated);
   }
 
   async setPin(outletId: string, userId: string, pin: string): Promise<StaffDto> {

@@ -167,6 +167,15 @@ model User {
   failedLoginCount Int       @default(0) @map("failed_login_count") @db.SmallInt
   lockedUntil      DateTime? @map("locked_until") @db.Timestamptz
   lastLoginAt      DateTime? @map("last_login_at") @db.Timestamptz
+  /// Wajib ganti password saat login berikutnya (akun baru / password direset admin / password default).
+  mustChangePassword Boolean @default(false) @map("must_change_password")
+  /// Secret TOTP terenkripsi (AES-256-GCM). Terisi sejak setup dimulai; aktif bila totpEnabled.
+  totpSecret        String?  @map("totp_secret") @db.VarChar(255)
+  totpEnabled       Boolean  @default(false) @map("totp_enabled")
+  /// Langkah waktu TOTP terakhir yang dipakai, mencegah kode yang sama dipakai ulang.
+  totpLastStep      Int?     @map("totp_last_step")
+  /// Hash SHA-256 kode pemulihan 2FA yang belum dipakai.
+  totpRecoveryCodes String[] @default([]) @map("totp_recovery_codes")
   createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz
   updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz
 

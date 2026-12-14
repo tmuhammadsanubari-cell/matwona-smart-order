@@ -15,6 +15,7 @@
     "prisma:seed": "prisma db seed",
     "prisma:studio": "prisma studio",
     "audit:imported-menu": "tsx prisma/audit-imported-menu.ts",
+    "auth:rescue": "tsx prisma/auth-rescue.ts",
     "postinstall": "prisma generate",
     "test:watch": "vitest"
   },

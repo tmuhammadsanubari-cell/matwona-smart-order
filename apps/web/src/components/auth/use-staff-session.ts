@@ -3,6 +3,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect } from 'react';
+import { needsAccountSetup } from 'shared';
 import type { AuthUser, UserRole } from 'shared';
 import { apiFetch } from '@/lib/api';
 import { isUnauthorized, staffFetch } from '@/lib/staff-api';
@@ -13,11 +14,17 @@ export type StaffSession =
   | { status: 'error'; retry: () => void }
   | { status: 'ready'; user: AuthUser; logout: () => Promise<void> };
 
+export interface StaffSessionOptions {
+  /** True untuk halaman /account/setup agar tidak redirect berulang saat akun belum selesai setup. */
+  allowDuringSetup?: boolean;
+}
+
 /**
  * Sesi staf untuk halaman kasir/admin (FR-009): GET /auth/me (dengan refresh otomatis); belum login
- * atau sesi habis → /login?next=<halaman ini>. Role di luar `roles` → "forbidden".
+ * atau sesi habis → /login?next=<halaman ini>. Bila akun wajib setup keamanan → /account/setup.
+ * Role di luar `roles` → "forbidden".
  */
-export function useStaffSession(roles: UserRole[]): StaffSession {
+export function useStaffSession(roles: UserRole[], options?: StaffSessionOptions): StaffSession {
   const router = useRouter();
   const pathname = usePathname();
   const queryClient = useQueryClient();
@@ -29,11 +36,17 @@ export function useStaffSession(roles: UserRole[]): StaffSession {
   });
 
   const unauthorized = me.isError && isUnauthorized(me.error);
-  useEffect(() => {
-    if (unauthorized) router.replace(`/login?next=${encodeURIComponent(pathname)}`);
-  }, [unauthorized, router, pathname]);
+  const setupRequired = Boolean(me.data && !options?.allowDuringSetup && needsAccountSetup(me.data));
 
-  if (me.isPending || unauthorized) return { status: 'loading' };
+  useEffect(() => {
+    if (unauthorized) {
+      router.replace(`/login?next=${encodeURIComponent(pathname || '/')}`);
+    } else if (setupRequired) {
+      router.replace(`/account/setup?next=${encodeURIComponent(pathname || '/')}`);
+    }
+  }, [unauthorized, setupRequired, router, pathname]);
+
+  if (me.isPending || unauthorized || setupRequired) return { status: 'loading' };
   if (me.isError) return { status: 'error', retry: () => void me.refetch() };
   if (!roles.includes(me.data.role)) return { status: 'forbidden', user: me.data };
 

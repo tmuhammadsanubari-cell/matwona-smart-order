@@ -135,7 +135,7 @@ describe('StaffService', () => {
       mockPrisma.user.update.mockResolvedValue({ id: targetUserId });
 
       const res = await service.resetPassword(outletId, targetUserId, 'NewPassword123!');
-      expect(res.message).toBe('Password staf berhasil direset.');
+      expect(res.message).toContain('Password staf berhasil direset.');
       expect(mockPrisma.user.update).toHaveBeenCalled();
       expect(mockPrisma.refreshToken.deleteMany).toHaveBeenCalledWith({ where: { userId: targetUserId } });
     });

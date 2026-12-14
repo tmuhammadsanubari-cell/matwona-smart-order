@@ -55,6 +55,15 @@ export class StaffController {
     return { success: true, data: updated };
   }
 
+  @Patch(':id/mfa/reset')
+  async resetMfa(
+    @CurrentUser() user: AuthUser,
+    @Param('id', uuidParam()) id: string,
+  ): Promise<ApiSuccess<StaffDto>> {
+    const updated = await this.staffService.resetMfa(user.outletId, id, user.id);
+    return { success: true, data: updated };
+  }
+
   @Delete(':id')
   async remove(
     @CurrentUser() user: AuthUser,

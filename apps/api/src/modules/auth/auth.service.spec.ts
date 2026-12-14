@@ -5,7 +5,9 @@ import { AppException } from '../../common/app.exception.js';
 import type { RefreshToken, User } from '../../generated/prisma/client.js';
 import type { PrismaService } from '../../prisma/prisma.service.js';
 import { AuthConfig, LOCKOUT_MS } from './auth.config.js';
-import { AuthService, hashToken } from './auth.service.js';
+import { AuthService, hashToken, isMfaOutcome } from './auth.service.js';
+import type { AuthResult } from './auth.service.js';
+import { totpAt, TOTP_PERIOD_SECONDS } from './totp.js';
 
 const config: AuthConfig = {
   accessSecret: 'test-access-secret',
@@ -80,16 +82,28 @@ function makeUser(overrides: Partial<User> = {}): User {
     failedLoginCount: 0,
     lockedUntil: null,
     lastLoginAt: null,
+    mustChangePassword: false,
+    totpSecret: null,
+    totpEnabled: false,
+    totpLastStep: null,
+    totpRecoveryCodes: [],
     createdAt: new Date(),
     updatedAt: new Date(),
     ...overrides,
   };
 }
 
-function setup(user = makeUser()) {
+function setup(user = makeUser(), extra: Partial<AuthConfig> = {}) {
   const prisma = createFakePrisma([user]);
-  const service = new AuthService(prisma as unknown as PrismaService, new JwtService(), config);
+  const service = new AuthService(prisma as unknown as PrismaService, new JwtService(), { ...config, ...extra });
   return { prisma, service, user };
+}
+
+/** Login tanpa 2FA → hasil sesi; gagal bila ternyata diminta 2FA. */
+async function loginOk(service: AuthService, input: { email: string; password: string }, now?: Date): Promise<AuthResult> {
+  const result = await service.login(input, now);
+  if (isMfaOutcome(result)) throw new Error('tidak mengharapkan tantangan 2FA');
+  return result;
 }
 
 async function expectAppError(promise: Promise<unknown>, code: ErrorCode) {
@@ -102,7 +116,7 @@ async function expectAppError(promise: Promise<unknown>, code: ErrorCode) {
 describe('AuthService.login', () => {
   it('login sukses mengembalikan user, token, dan menyimpan hash refresh token', async () => {
     const { service, prisma, user } = setup(makeUser({ failedLoginCount: 2 }));
-    const result = await service.login({ email: 'KASIR@matwona.local', password: PASSWORD });
+    const result = await loginOk(service, { email: 'KASIR@matwona.local', password: PASSWORD });
 
     expect(result.user).toEqual({
       id: 'user-1',
@@ -110,6 +124,11 @@ describe('AuthService.login', () => {
       name: 'Kasir 1',
       email: 'kasir@matwona.local',
       role: 'CASHIER',
+      hasPin: false,
+      mustChangePassword: false,
+      emailChangeRequired: false,
+      mfaEnabled: false,
+      mfaSetupRequired: false,
     });
     expect(result.csrfToken.length).toBeGreaterThan(20);
     expect(prisma.tokens).toHaveLength(1);
@@ -122,7 +141,7 @@ describe('AuthService.login', () => {
   it('access token berlaku 15 menit, refresh token 7 hari (NFR-006)', async () => {
     const { service } = setup();
     const before = Date.now();
-    const result = await service.login({ email: 'kasir@matwona.local', password: PASSWORD });
+    const result = await loginOk(service, { email: 'kasir@matwona.local', password: PASSWORD });
     const minutes = (d: Date) => Math.round((d.getTime() - before) / 60_000);
     expect(minutes(result.accessExpiresAt)).toBe(15);
     expect(minutes(result.refreshExpiresAt)).toBe(7 * 24 * 60);
@@ -131,7 +150,7 @@ describe('AuthService.login', () => {
   it('email tidak terdaftar → UNAUTHORIZED dengan pesan umum', async () => {
     const { service } = setup();
     const error = await expectAppError(
-      service.login({ email: 'tidakada@matwona.local', password: PASSWORD }),
+      loginOk(service, { email: 'tidakada@matwona.local', password: PASSWORD }),
       ErrorCode.UNAUTHORIZED,
     );
     expect(error.message).toBe('Email atau password salah.');
@@ -143,28 +162,28 @@ describe('AuthService.login', () => {
     const wrong = { email: user.email, password: 'salah-password' };
 
     for (let i = 1; i <= 4; i++) {
-      await expectAppError(service.login(wrong, now), ErrorCode.UNAUTHORIZED);
+      await expectAppError(loginOk(service, wrong, now), ErrorCode.UNAUTHORIZED);
       expect(user.failedLoginCount).toBe(i);
     }
-    await expectAppError(service.login(wrong, now), ErrorCode.ACCOUNT_LOCKED);
+    await expectAppError(loginOk(service, wrong, now), ErrorCode.ACCOUNT_LOCKED);
     expect(user.lockedUntil).toEqual(new Date(now.getTime() + LOCKOUT_MS));
 
     // Selama terkunci, password benar pun ditolak.
     const during = new Date(now.getTime() + LOCKOUT_MS - 1000);
-    await expectAppError(service.login({ ...wrong, password: PASSWORD }, during), ErrorCode.ACCOUNT_LOCKED);
+    await expectAppError(loginOk(service, { ...wrong, password: PASSWORD }, during), ErrorCode.ACCOUNT_LOCKED);
 
     // Setelah 15 menit bisa login lagi dan penghitung direset.
     const after = new Date(now.getTime() + LOCKOUT_MS + 1000);
-    await expect(service.login({ ...wrong, password: PASSWORD }, after)).resolves.toBeDefined();
+    await expect(loginOk(service, { ...wrong, password: PASSWORD }, after)).resolves.toBeDefined();
     expect(user.lockedUntil).toBeNull();
     expect(user.failedLoginCount).toBe(0);
   });
 
   it('login sukses mereset penghitung gagal sehingga kegagalan tidak harus berturut-turut dihitung', async () => {
     const { service, user } = setup(makeUser({ failedLoginCount: 4 }));
-    await service.login({ email: user.email, password: PASSWORD });
+    await loginOk(service, { email: user.email, password: PASSWORD });
     await expectAppError(
-      service.login({ email: user.email, password: 'salah-password' }),
+      loginOk(service, { email: user.email, password: 'salah-password' }),
       ErrorCode.UNAUTHORIZED,
     );
     expect(user.failedLoginCount).toBe(1);
@@ -172,11 +191,11 @@ describe('AuthService.login', () => {
 
   it('akun nonaktif tidak bisa login dan refresh token-nya dicabut (FR-009)', async () => {
     const { service, prisma, user } = setup();
-    await service.login({ email: user.email, password: PASSWORD });
+    await loginOk(service, { email: user.email, password: PASSWORD });
     user.isActive = false;
 
     const error = await expectAppError(
-      service.login({ email: user.email, password: PASSWORD }),
+      loginOk(service, { email: user.email, password: PASSWORD }),
       ErrorCode.UNAUTHORIZED,
     );
     expect(error.message).toContain('dinonaktifkan');
@@ -187,7 +206,7 @@ describe('AuthService.login', () => {
 describe('AuthService.refresh', () => {
   it('merotasi refresh token: token lama dicabut, token baru disimpan', async () => {
     const { service, prisma } = setup();
-    const first = await service.login({ email: 'kasir@matwona.local', password: PASSWORD });
+    const first = await loginOk(service, { email: 'kasir@matwona.local', password: PASSWORD });
     const second = await service.refresh(first.refreshToken);
 
     expect(second.refreshToken).not.toBe(first.refreshToken);
@@ -198,7 +217,7 @@ describe('AuthService.refresh', () => {
 
   it('memakai ulang refresh token lama mencabut semua sesi user', async () => {
     const { service, prisma } = setup();
-    const first = await service.login({ email: 'kasir@matwona.local', password: PASSWORD });
+    const first = await loginOk(service, { email: 'kasir@matwona.local', password: PASSWORD });
     const second = await service.refresh(first.refreshToken);
 
     await expectAppError(service.refresh(first.refreshToken), ErrorCode.UNAUTHORIZED);
@@ -208,7 +227,7 @@ describe('AuthService.refresh', () => {
 
   it('akun nonaktif tidak bisa refresh dan token-nya dicabut (FR-009)', async () => {
     const { service, prisma, user } = setup();
-    const session = await service.login({ email: user.email, password: PASSWORD });
+    const session = await loginOk(service, { email: user.email, password: PASSWORD });
     user.isActive = false;
 
     await expectAppError(service.refresh(session.refreshToken), ErrorCode.UNAUTHORIZED);
@@ -217,7 +236,7 @@ describe('AuthService.refresh', () => {
 
   it('menolak token kosong, palsu, atau yang ditandatangani dengan secret access', async () => {
     const { service } = setup();
-    const session = await service.login({ email: 'kasir@matwona.local', password: PASSWORD });
+    const session = await loginOk(service, { email: 'kasir@matwona.local', password: PASSWORD });
     await expectAppError(service.refresh(undefined), ErrorCode.UNAUTHORIZED);
     await expectAppError(service.refresh('bukan-jwt'), ErrorCode.UNAUTHORIZED);
     await expectAppError(service.refresh(session.accessToken), ErrorCode.UNAUTHORIZED);
@@ -227,7 +246,7 @@ describe('AuthService.refresh', () => {
 describe('AuthService.logout', () => {
   it('mencabut refresh token sesi ini sehingga tidak bisa dipakai refresh (FR-009)', async () => {
     const { service, prisma } = setup();
-    const session = await service.login({ email: 'kasir@matwona.local', password: PASSWORD });
+    const session = await loginOk(service, { email: 'kasir@matwona.local', password: PASSWORD });
     await service.logout(session.refreshToken);
 
     expect(prisma.tokens[0]!.revokedAt).not.toBeNull();
@@ -243,7 +262,7 @@ describe('AuthService.logout', () => {
 describe('AuthService.verifyAccessToken', () => {
   it('mengembalikan data user terbaru dari DB', async () => {
     const { service, user } = setup();
-    const session = await service.login({ email: user.email, password: PASSWORD });
+    const session = await loginOk(service, { email: user.email, password: PASSWORD });
     user.role = 'ADMIN';
     await expect(service.verifyAccessToken(session.accessToken)).resolves.toMatchObject({
       id: user.id,
@@ -253,14 +272,155 @@ describe('AuthService.verifyAccessToken', () => {
 
   it('menolak akun yang dinonaktifkan meski access token belum kedaluwarsa', async () => {
     const { service, user } = setup();
-    const session = await service.login({ email: user.email, password: PASSWORD });
+    const session = await loginOk(service, { email: user.email, password: PASSWORD });
     user.isActive = false;
     await expectAppError(service.verifyAccessToken(session.accessToken), ErrorCode.UNAUTHORIZED);
   });
 
   it('menolak refresh token yang dipakai sebagai access token', async () => {
     const { service } = setup();
-    const session = await service.login({ email: 'kasir@matwona.local', password: PASSWORD });
+    const session = await loginOk(service, { email: 'kasir@matwona.local', password: PASSWORD });
     await expectAppError(service.verifyAccessToken(session.refreshToken), ErrorCode.UNAUTHORIZED);
+  });
+});
+
+describe('Keamanan akun (mode produksi)', () => {
+  const enforced = { enforceAccountSecurity: true } satisfies Partial<AuthConfig>;
+
+  it('login dengan password default menandai wajib ganti password', async () => {
+    const { service, user } = setup(makeUser(), enforced);
+    const result = await loginOk(service, { email: user.email, password: PASSWORD });
+    expect(user.mustChangePassword).toBe(true);
+    expect(result.user.mustChangePassword).toBe(true);
+    expect(result.user.emailChangeRequired).toBe(true);
+    expect(result.user.mfaSetupRequired).toBe(false); // kasir tidak wajib 2FA
+  });
+
+  it('admin tanpa 2FA wajib setup 2FA; di mode dev tidak', async () => {
+    const admin = () => makeUser({ role: 'ADMIN', email: 'owner@matwona.com' });
+    const prod = setup(admin(), enforced);
+    expect((await loginOk(prod.service, { email: 'owner@matwona.com', password: PASSWORD })).user.mfaSetupRequired).toBe(true);
+    const dev = setup(admin());
+    expect((await loginOk(dev.service, { email: 'owner@matwona.com', password: PASSWORD })).user.mfaSetupRequired).toBe(false);
+  });
+
+  it('updateCredentials mengganti password+email, menghapus flag, dan mencabut sesi lama', async () => {
+    const { service, user, prisma } = setup(makeUser(), enforced);
+    const first = await loginOk(service, { email: user.email, password: PASSWORD });
+    const result = await service.updateCredentials(user.id, {
+      currentPassword: PASSWORD,
+      newPassword: 'PasswordBaru2026',
+      email: 'kasir.satu@matwona.com',
+    });
+    expect(result.user).toMatchObject({ email: 'kasir.satu@matwona.com', mustChangePassword: false, emailChangeRequired: false });
+    expect(await bcrypt.compare('PasswordBaru2026', user.passwordHash)).toBe(true);
+    expect(prisma.tokens.find((t) => t.tokenHash === hashToken(first.refreshToken))!.revokedAt).not.toBeNull();
+  });
+
+  it('updateCredentials menolak password saat ini yang salah dan email placeholder', async () => {
+    const { service, user } = setup(makeUser({ mustChangePassword: true }), enforced);
+    await expectAppError(
+      service.updateCredentials(user.id, { currentPassword: 'salah', newPassword: 'PasswordBaru2026' }),
+      ErrorCode.VALIDATION_ERROR,
+    );
+    const err = await expectAppError(
+      service.updateCredentials(user.id, { currentPassword: PASSWORD, newPassword: 'PasswordBaru2026', email: 'x@toko.local' }),
+      ErrorCode.VALIDATION_ERROR,
+    );
+    expect(err.message).toContain('email asli');
+  });
+
+  it('PIN default 1234 wajib diganti saat setup akun', async () => {
+    const pinHash = await bcrypt.hash('1234', 4);
+    const { service, user } = setup(makeUser({ mustChangePassword: true, pinHash, email: 'k@matwona.com' }), enforced);
+    const err = await expectAppError(
+      service.updateCredentials(user.id, { currentPassword: PASSWORD, newPassword: 'PasswordBaru2026' }),
+      ErrorCode.VALIDATION_ERROR,
+    );
+    expect(err.message).toContain('PIN');
+    await service.updateCredentials(user.id, { currentPassword: PASSWORD, newPassword: 'PasswordBaru2026', pin: '8264' });
+    expect(await bcrypt.compare('8264', user.pinHash!)).toBe(true);
+  });
+});
+
+describe('2FA TOTP', () => {
+  const t0 = new Date('2026-12-14T10:00:00Z');
+  const later = (steps: number) => new Date(t0.getTime() + steps * TOTP_PERIOD_SECONDS * 1000);
+
+  async function enrolled() {
+    const ctx = setup(makeUser({ role: 'ADMIN', email: 'owner@matwona.com' }), { enforceAccountSecurity: true });
+    const { secret } = await ctx.service.setupMfa(ctx.user.id);
+    const { recoveryCodes } = await ctx.service.enableMfa(ctx.user.id, totpAt(secret, t0), t0);
+    return { ...ctx, secret, recoveryCodes };
+  }
+
+  it('setup menyimpan secret terenkripsi dan enable butuh kode yang benar', async () => {
+    const { service, user } = setup(makeUser({ role: 'ADMIN' }));
+    const dto = await service.setupMfa(user.id);
+    expect(dto.otpauthUrl).toContain('otpauth://totp/');
+    expect(dto.qrDataUrl.startsWith('data:image/png;base64,')).toBe(true);
+    expect(user.totpSecret).not.toContain(dto.secret);
+    await expectAppError(service.enableMfa(user.id, '000000', t0), ErrorCode.VALIDATION_ERROR);
+    const { recoveryCodes } = await service.enableMfa(user.id, totpAt(dto.secret, t0), t0);
+    expect(recoveryCodes).toHaveLength(8);
+    expect(user.totpEnabled).toBe(true);
+  });
+
+  it('login akun ber-2FA mengembalikan tantangan tanpa token, lalu loginMfa menerbitkan sesi', async () => {
+    const { service, user, secret, prisma } = await enrolled();
+    const challenge = await service.login({ email: user.email, password: PASSWORD }, later(2));
+    expect(isMfaOutcome(challenge)).toBe(true);
+    expect(prisma.tokens).toHaveLength(0);
+    if (!isMfaOutcome(challenge)) return;
+
+    const session = await service.loginMfa({ mfaToken: challenge.mfaToken, code: totpAt(secret, later(2)) }, later(2));
+    expect(session.user).toMatchObject({ mfaEnabled: true, mfaSetupRequired: false });
+    expect(prisma.tokens).toHaveLength(1);
+  });
+
+  it('kode TOTP yang sama tidak bisa dipakai ulang (anti-replay)', async () => {
+    const { service, user, secret } = await enrolled();
+    const now = later(4);
+    const code = totpAt(secret, now);
+    const c1 = await service.login({ email: user.email, password: PASSWORD }, now);
+    if (!isMfaOutcome(c1)) throw new Error('harus 2FA');
+    await service.loginMfa({ mfaToken: c1.mfaToken, code }, now);
+    const c2 = await service.login({ email: user.email, password: PASSWORD }, now);
+    if (!isMfaOutcome(c2)) throw new Error('harus 2FA');
+    await expectAppError(service.loginMfa({ mfaToken: c2.mfaToken, code }, now), ErrorCode.INVALID_MFA_CODE);
+  });
+
+  it('kode pemulihan bisa dipakai sekali', async () => {
+    const { service, user, recoveryCodes } = await enrolled();
+    const c1 = await service.login({ email: user.email, password: PASSWORD }, later(1));
+    if (!isMfaOutcome(c1)) throw new Error('harus 2FA');
+    await service.loginMfa({ mfaToken: c1.mfaToken, code: recoveryCodes[0]! }, later(1));
+    expect(user.totpRecoveryCodes).toHaveLength(7);
+    await expectAppError(service.loginMfa({ mfaToken: c1.mfaToken, code: recoveryCodes[0]! }, later(1)), ErrorCode.INVALID_MFA_CODE);
+  });
+
+  it('5 kode salah mengunci akun', async () => {
+    const { service, user } = await enrolled();
+    const c = await service.login({ email: user.email, password: PASSWORD }, later(1));
+    if (!isMfaOutcome(c)) throw new Error('harus 2FA');
+    for (let i = 0; i < 4; i++) {
+      await expectAppError(service.loginMfa({ mfaToken: c.mfaToken, code: '111111' }, later(1)), ErrorCode.INVALID_MFA_CODE);
+    }
+    await expectAppError(service.loginMfa({ mfaToken: c.mfaToken, code: '111111' }, later(1)), ErrorCode.ACCOUNT_LOCKED);
+  });
+
+  it('token tantangan 2FA tidak bisa dipakai sebagai access token', async () => {
+    const { service, user } = await enrolled();
+    const c = await service.login({ email: user.email, password: PASSWORD }, later(1));
+    if (!isMfaOutcome(c)) throw new Error('harus 2FA');
+    await expectAppError(service.verifyAccessToken(c.mfaToken), ErrorCode.UNAUTHORIZED);
+  });
+
+  it('admin tidak boleh mematikan 2FA di mode produksi', async () => {
+    const { service, user, secret } = await enrolled();
+    await expectAppError(
+      service.disableMfa(user.id, { password: PASSWORD, code: totpAt(secret, later(3)) }, later(3)),
+      ErrorCode.FORBIDDEN,
+    );
   });
 });
