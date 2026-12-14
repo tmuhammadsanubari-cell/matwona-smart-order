@@ -4,6 +4,7 @@ import { AttendancePinModal } from './attendance-pin-modal';
 import { StockCheckSheet, useCashierOperationalInfo } from './stock-check-sheet';
 
 import { useCallback, useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import type { PrintTicketsEvent, StaffOrderDto, StockReminderEvent } from 'shared';
 import { useStaffSession } from '@/components/auth/use-staff-session';
 import { Badge, Button, ConnectionBanner, cx, Logo, toast, Toaster, type BadgeTone } from '@/components/ui';
@@ -57,8 +58,11 @@ const HEADER_CHIP = 'inline-flex min-h-11 items-center gap-2 rounded-control bg-
 const FIELD = 'min-h-11 rounded-control border-[1.5px] border-line-strong bg-surface px-3 text-base text-ink focus:border-primary focus:outline-none';
 
 /** Dashboard kasir realtime (FR-008, PRD 2.2.5). Hanya CASHIER & ADMIN. */
-export function CashierDashboard() {
+export function CashierDashboard({ embedded = false }: { embedded?: boolean } = {}) {
   const session = useStaffSession(['CASHIER', 'ADMIN']);
+  const router = useRouter();
+  const role = session.status === 'ready' ? session.user.role : null;
+  const Root = embedded ? 'div' : 'main';
   const { today, hour: wibHour } = useWibClock();
   // null = "hari ini": ikut berganti saat dashboard melewati tengah malam.
   const [range, setRange] = useState<{ from: string; to: string } | null>(null);
@@ -95,6 +99,10 @@ export function CashierDashboard() {
     const timer = setTimeout(() => setDebouncedSearch(search.trim()), SEARCH_DEBOUNCE_MS);
     return () => clearTimeout(timer);
   }, [search]);
+
+  useEffect(() => {
+    if (!embedded && role === 'ADMIN') router.replace('/admin/cashier');
+  }, [embedded, role, router]);
 
   const onNewOrder = useCallback(
     (order: StaffOrderDto) => {
@@ -144,22 +152,25 @@ export function CashierDashboard() {
   };
 
   if (session.status === 'loading') {
-    return <main className="min-h-dvh" aria-busy="true" aria-label="Memuat dashboard kasir" />;
+    return <Root className="min-h-dvh" aria-busy="true" aria-label="Memuat dashboard kasir" />;
   }
   if (session.status === 'error') {
     return (
-      <main className="mx-auto flex min-h-dvh max-w-md flex-col items-center justify-center gap-3 p-6 text-center">
+      <Root className="mx-auto flex min-h-dvh max-w-md flex-col items-center justify-center gap-3 p-6 text-center">
         <h1 className="text-xl font-bold text-ink">Dashboard belum bisa dimuat</h1>
         <Button onClick={session.retry}>Coba lagi</Button>
-      </main>
+      </Root>
     );
   }
   if (session.status === 'forbidden') {
     return (
-      <main className="mx-auto flex min-h-dvh max-w-md items-center justify-center p-6 text-center">
+      <Root className="mx-auto flex min-h-dvh max-w-md items-center justify-center p-6 text-center">
         <h1 className="text-xl font-bold text-ink">Akun ini tidak punya akses ke dashboard kasir.</h1>
-      </main>
+      </Root>
     );
+  }
+  if (!embedded && role === 'ADMIN') {
+    return <Root className="min-h-dvh" aria-busy="true" aria-label="Membuka dashboard kasir admin" />;
   }
 
   const groups = groupByColumn(query.data ?? []);
@@ -184,15 +195,17 @@ export function CashierDashboard() {
 
   return (
     // Interaksi pertama mengizinkan audio (kebijakan autoplay browser).
-    <main className="min-h-dvh pb-8" onPointerDown={unlockSound}>
+    <Root className="min-h-dvh pb-8" onPointerDown={unlockSound}>
       <Toaster />
       {!connected && <ConnectionBanner>Koneksi terputus, mencoba menyambung…</ConnectionBanner>}
 
       <header className="flex flex-wrap items-center gap-2 bg-primary px-4 py-3 sm:px-6">
-        <div className="mr-auto flex items-center gap-2.5">
-          <Logo width={118} priority />
-          <h1 className="border-l border-cream/40 pl-2.5 text-lg font-extrabold text-cream">Kasir</h1>
-        </div>
+        {!embedded && (
+          <div className="mr-auto flex items-center gap-2.5">
+            <Logo width={118} priority />
+            <h1 className="border-l border-cream/40 pl-2.5 text-lg font-extrabold text-cream">Kasir</h1>
+          </div>
+        )}
         <Button type="button" variant="inverse" onClick={() => setStockSheetOpen(true)}>
           Cek Stok
           {operationalQuery.data && operationalQuery.data.lowStockItems.length > 0
@@ -230,18 +243,22 @@ export function CashierDashboard() {
         >
           <span>Cetak otomatis: {autoPrint ? 'Aktif' : 'Mati'}</span>
         </button>
-        <span className={HEADER_CHIP}>
-          <span
-            aria-hidden="true"
-            className="flex size-6.5 items-center justify-center rounded-full bg-cream text-xs font-extrabold text-primary"
-          >
-            {initials(session.user.name)}
+        {!embedded && (
+          <span className={HEADER_CHIP}>
+            <span
+              aria-hidden="true"
+              className="flex size-6.5 items-center justify-center rounded-full bg-cream text-xs font-extrabold text-primary"
+            >
+              {initials(session.user.name)}
+            </span>
+            <span className="max-sm:sr-only">{session.user.name}</span>
           </span>
-          <span className="max-sm:sr-only">{session.user.name}</span>
-        </span>
-        <Button variant="inverse" onClick={() => void session.logout()}>
-          Keluar
-        </Button>
+        )}
+        {!embedded && (
+          <Button variant="inverse" onClick={() => void session.logout()}>
+            Keluar
+          </Button>
+        )}
       </header>
 
       <section
@@ -304,7 +321,7 @@ export function CashierDashboard() {
 
       {/* Di bawah lg banner ikut alur halaman: kalau melayang, ia menimpa tombol di kartu pesanan. */}
       {(serverReminder || ((isReminderHour || lowStockCount > 0) && dismissedStockSlot !== stockSlot)) && (
-        <div className="mx-4 mt-3 flex items-center gap-3 rounded-card border border-warning/40 bg-warning-soft px-4 py-3 text-xs text-warning sm:mx-6 lg:fixed lg:bottom-4 lg:left-4 lg:z-40 lg:m-0 lg:max-w-md lg:shadow-toast">
+        <div className={cx('mx-4 mt-3 flex items-center gap-3 rounded-card border border-warning/40 bg-warning-soft px-4 py-3 text-xs text-warning sm:mx-6 lg:fixed lg:bottom-4 lg:z-40 lg:m-0 lg:max-w-md lg:shadow-toast', embedded && 'lg:left-70')}>
           <div className="min-w-0 flex-1">
             <p className="font-extrabold">
               {isReminderHour
@@ -440,6 +457,6 @@ export function CashierDashboard() {
         onClose={() => setCancelling(null)}
         onConfirm={(reason) => cancelling && run(cancelling, { kind: 'cancel', reason }, () => setCancelling(null))}
       />
-    </main>
+    </Root>
   );
 }

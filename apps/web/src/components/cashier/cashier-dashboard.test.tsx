@@ -92,6 +92,16 @@ beforeEach(() => {
 });
 
 describe('Dashboard kasir (FR-008)', () => {
+  it('admin yang membuka URL kasir lama diarahkan ke kasir dalam navigasi admin', async () => {
+    fetchMock.mockImplementation(async (path: string) => {
+      if (path === '/auth/me') return { ...USER, role: 'ADMIN' };
+      if (path.startsWith('/orders?')) return orders;
+      throw new Error(`unexpected ${path}`);
+    });
+    renderDashboard();
+    await waitFor(() => expect(replace).toHaveBeenCalledWith('/admin/cashier'));
+  });
+
   it('belum login → diarahkan ke /login?next=/cashier', async () => {
     fetchMock.mockImplementation(async () => {
       throw new ApiClientError(401, { code: ErrorCode.UNAUTHORIZED, message: 'x' });
