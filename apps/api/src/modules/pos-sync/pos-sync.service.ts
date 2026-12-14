@@ -82,6 +82,7 @@ function diffProduct(
     stock: number | null;
     isAvailable: boolean;
     isArchived?: boolean;
+    category?: { name: string } | null;
     variantGroup?: string | null;
     variantLabel?: string | null;
     spiceLevel?: string | null;
@@ -90,6 +91,15 @@ function diffProduct(
 ): PosSyncChange[] {
   const changes: PosSyncChange[] = [];
   if (current.name !== next.name) changes.push({ field: 'name', from: current.name, to: next.name });
+  // Item aktif mempertahankan kategori lokal (PRD 2.2.10), sedangkan item terarsip (mis. placeholder riwayat transaksi)
+  // mengikuti kategori dari CSV saat diaktifkan kembali agar tidak terjebak di kategori default pertama (QA N2).
+  const nextCategory = next.categoryName?.trim();
+  if (current.isArchived && nextCategory) {
+    const currentCategory = current.category?.name?.trim() || 'Umum';
+    if (currentCategory.toLowerCase() !== nextCategory.toLowerCase()) {
+      changes.push({ field: 'category', from: currentCategory, to: nextCategory });
+    }
+  }
   if (current.price !== next.price) changes.push({ field: 'price', from: current.price, to: next.price });
   if (next.stock !== undefined && next.stock !== current.stock) {
     changes.push({ field: 'stock', from: current.stock, to: next.stock });
@@ -216,10 +226,11 @@ export class PosSyncService {
           reactivatedCount++;
           reactivatedNames.push(item.name);
         }
+        const csvCategory = item.categoryName?.trim();
         diff.push({
           name: item.name,
-          // Kategori item lama tetap mengikuti buku menu Smart Order (PRD 2.2.10).
-          categoryName: match.category?.name ?? item.categoryName,
+          // Item aktif tetap mengikuti kategori buku menu Smart Order (PRD 2.2.10); item terarsip mengikuti kategori CSV (QA N2).
+          categoryName: willUnarchive && csvCategory ? csvCategory : (match.category?.name ?? item.categoryName),
           sku: item.sku ?? match.sku ?? undefined,
           ...(item.variantGroup !== undefined ? { variantGroup: item.variantGroup } : {}),
           ...(item.variantLabel !== undefined ? { variantLabel: item.variantLabel } : {}),
@@ -344,11 +355,14 @@ export class PosSyncService {
           const willUnarchive = Boolean(existingItem.isArchived);
           const nextAvailable =
             item.isActive !== undefined ? item.isActive : willUnarchive ? true : existingItem.isAvailable;
+          const csvCategory = item.categoryName?.trim();
+          // Item aktif mempertahankan categoryId lokal (PRD 2.2.10); item terarsip mengikuti kategori CSV saat diaktifkan kembali (QA N2).
+          const reactivatedCategory = willUnarchive && csvCategory ? await ensureCategory(csvCategory) : null;
           const updated = await tx.menuItem.update({
             where: { id: existingItem.id },
             data: {
               name: item.name,
-              // categoryId dipertahankan agar susunan buku menu Smart Order tidak rusak (PRD 2.2.10).
+              ...(reactivatedCategory ? { categoryId: reactivatedCategory.id } : {}),
               price: item.price,
               stock: item.stock !== undefined ? item.stock : existingItem.stock,
               isAvailable: nextAvailable,

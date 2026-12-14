@@ -276,6 +276,113 @@ describe('PosSyncService', () => {
       );
       expect(mockPrisma.menuItem.create).not.toHaveBeenCalled();
     });
+
+    it('memperbarui kategori item terarsip mengikuti CSV pada preview & apply tanpa mengubah kategori item aktif (QA N2)', async () => {
+      mockPrisma.menuItem.findMany.mockResolvedValue([
+        {
+          id: 'item-foreign-archived',
+          name: 'Item Asing QA Test',
+          price: 15000,
+          stock: null,
+          sku: 'QA-FOREIGN-1',
+          olseraProductId: null,
+          isAvailable: false,
+          isArchived: true,
+          categoryId: 'cat-tuna',
+          category: { id: 'cat-tuna', name: 'Olahan Tuna' },
+        },
+        {
+          id: 'item-active-keep-cat',
+          name: 'Tuna Matah',
+          price: 19000,
+          stock: 10,
+          sku: 'TN-1',
+          olseraProductId: null,
+          isAvailable: true,
+          isArchived: false,
+          categoryId: 'cat-tuna',
+          category: { id: 'cat-tuna', name: 'Olahan Tuna' },
+        },
+      ]);
+
+      mockAdapter.pullProducts.mockResolvedValue({
+        items: [
+          {
+            sku: 'QA-FOREIGN-1',
+            name: 'Item Asing QA Test',
+            categoryName: 'Camilan & Dessert',
+            price: 15000,
+          },
+          {
+            sku: 'TN-1',
+            name: 'Tuna Matah',
+            categoryName: 'Kategori Olsera Lain',
+            price: 20000,
+          },
+        ],
+        errors: [],
+        warnings: [],
+      });
+
+      const preview = await service.previewProducts(outletId, Buffer.from('csv'), 'produk.csv', undefined, userId);
+
+      // Item terarsip (QA N2): preview memakai kategori CSV dan mencatat perubahan kategori.
+      expect(preview.diff[0]).toMatchObject({
+        name: 'Item Asing QA Test',
+        categoryName: 'Camilan & Dessert',
+        status: 'changed',
+        willUnarchive: true,
+        changes: [
+          { field: 'category', from: 'Olahan Tuna', to: 'Camilan & Dessert' },
+          { field: 'availability', from: false, to: true },
+        ],
+      });
+
+      // Item aktif (PRD 2.2.10): kategori lokal tetap dipertahankan & tidak masuk daftar changes.
+      expect(preview.diff[1]).toMatchObject({
+        name: 'Tuna Matah',
+        categoryName: 'Olahan Tuna',
+        status: 'changed',
+        changes: [{ field: 'price', from: 19000, to: 20000 }],
+      });
+
+      mockPrisma.category.findMany.mockResolvedValue([
+        { id: 'cat-tuna', name: 'Olahan Tuna', sortOrder: 0 },
+        { id: 'cat-camilan', name: 'Camilan & Dessert', sortOrder: 1 },
+      ]);
+      mockPrisma.posSyncLog.findFirst.mockResolvedValue({
+        id: 'log-n2',
+        outletId,
+        status: SyncStatus.PREVIEW,
+        failedCount: 0,
+        previewPayload: {
+          items: [
+            { sku: 'QA-FOREIGN-1', name: 'Item Asing QA Test', categoryName: 'Camilan & Dessert', price: 15000 },
+            { sku: 'TN-1', name: 'Tuna Matah', categoryName: 'Kategori Olsera Lain', price: 20000 },
+          ],
+        },
+      });
+
+      const applied = await service.applyProducts(outletId, 'log-n2', userId);
+      expect(applied).toEqual({ applied: 2, createdCount: 0, updatedCount: 2, reactivatedCount: 1 });
+
+      // Item terarsip dipindahkan ke categoryId Camilan & Dessert saat diaktifkan kembali.
+      expect(mockPrisma.menuItem.update).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({
+          where: { id: 'item-foreign-archived' },
+          data: expect.objectContaining({
+            categoryId: 'cat-camilan',
+            isArchived: false,
+            isAvailable: true,
+          }),
+        }),
+      );
+
+      // Item aktif tidak diubah categoryId-nya.
+      const secondUpdateData = mockPrisma.menuItem.update.mock.calls[1]![0].data;
+      expect(secondUpdateData).not.toHaveProperty('categoryId');
+    });
   });
 
   describe('previewTransactions & importTransactions', () => {

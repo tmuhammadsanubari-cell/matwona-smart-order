@@ -148,6 +148,7 @@ export function isOlseraSalesReport(headers: readonly string[]): boolean {
 
 export type PosSyncChange =
   | { field: 'name'; from: string; to: string }
+  | { field: 'category'; from: string; to: string }
   | { field: 'price'; from: number; to: number }
   | { field: 'stock'; from: number | null; to: number | null }
   | { field: 'availability'; from: boolean; to: boolean }
