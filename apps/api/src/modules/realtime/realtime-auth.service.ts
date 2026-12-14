@@ -49,7 +49,11 @@ export class RealtimeAuthService {
     const accessToken = readCookie(handshake.headers.cookie, AUTH_COOKIE.ACCESS) ?? asString(data.token);
     if (accessToken) {
       const user = await this.auth.verifyAccessToken(accessToken);
-      return [socketRoom.cashier(user.outletId)];
+      const rooms = [socketRoom.cashier(user.outletId)];
+      if (data.clientType === 'print-agent') {
+        rooms.push(socketRoom.printAgent(user.outletId));
+      }
+      return rooms;
     }
 
     const tableToken = asString(data.tableToken);

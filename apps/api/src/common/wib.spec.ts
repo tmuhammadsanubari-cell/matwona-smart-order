@@ -1,4 +1,4 @@
-import { formatWibDateTime, wibDate, wibDateOnly, wibDayOfWeek, wibDayRange, wibHour } from './wib.js';
+import { formatWibDateTime, formatWibTicketTime, wibDate, wibDateOnly, wibDayOfWeek, wibDayRange, wibHour } from './wib.js';
 
 describe('tanggal WIB', () => {
   it('wibDate memakai UTC+7', () => {
@@ -13,6 +13,7 @@ describe('tanggal WIB', () => {
     expect(wibDateOnly(dt).toISOString()).toBe('2026-11-20T00:00:00.000Z');
     expect(wibDayOfWeek(dt)).toBe(5);
     expect(formatWibDateTime(dt)).toBe('2026-11-20 00:30:00');
+    expect(formatWibTicketTime(dt)).toBe('20/11/2026 00:30:00 WIB');
   });
 
   it('wibDayRange mencakup hari WIB penuh, akhir inklusif', () => {

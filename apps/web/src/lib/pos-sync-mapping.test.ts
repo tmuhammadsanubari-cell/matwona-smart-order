@@ -12,6 +12,11 @@ describe('readCsvHeaders (FR-013)', () => {
     expect(readCsvHeaders('\n\nSKU, Nama ,,sku\n1,a')).toEqual(['SKU', 'Nama']);
   });
 
+  it('mengenali pemisah titik koma (Excel Indonesia) dan tab seperti server', () => {
+    expect(readCsvHeaders('SKU;"Nama; Produk";Harga Jual\r\nA;B;1')).toEqual(['SKU', 'Nama; Produk', 'Harga Jual']);
+    expect(readCsvHeaders('SKU\tNama Produk\tHarga, Jual')).toEqual(['SKU', 'Nama Produk', 'Harga, Jual']);
+  });
+
   it('file kosong → tanpa judul', () => {
     expect(readCsvHeaders('')).toEqual([]);
   });

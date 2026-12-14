@@ -4,15 +4,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import type { StaffAttendanceDto, StaffPinOptionDto } from 'shared';
 import { ApiClientError } from '@/lib/api';
-import { todayWib } from '@/lib/cashier-board';
+import { shiftYmd, todayWib } from '@/lib/cashier-board';
 import { staffFetch } from '@/lib/staff-api';
-import { Badge, Button, Card, Input, toast } from '@/components/ui';
-
-function shiftDateDays(ymd: string, deltaDays: number): string {
-  const d = new Date(`${ymd}T00:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + deltaDays);
-  return d.toISOString().slice(0, 10);
-}
+import { Badge, Button, Card, Input } from '@/components/ui';
 
 const formatWibDateTime = (iso: string) =>
   new Intl.DateTimeFormat('id-ID', {
@@ -31,7 +25,7 @@ function formatDuration(clockInIso: string, clockOutIso: string | null): string 
   return hours > 0 ? `${hours}j ${mins}m` : `${mins}m`;
 }
 
-export function StaffPinButton({ userId, userName }: { userId: string; userName: string }) {
+export function StaffPinButton({ userId, userName, onSaved }: { userId: string; userName: string; onSaved: () => void }) {
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const [pin, setPin] = useState('');
@@ -44,7 +38,7 @@ export function StaffPinButton({ userId, userName }: { userId: string; userName:
         body: JSON.stringify({ pin: newPin }),
       }),
     onSuccess: () => {
-      toast(`PIN absensi ${userName} berhasil diperbarui`);
+      onSaved();
       setPin('');
       setErrorMsg(null);
       setOpen(false);
@@ -73,14 +67,15 @@ export function StaffPinButton({ userId, userName }: { userId: string; userName:
           setErrorMsg(null);
           setOpen(true);
         }}
-        className="rounded-control border border-primary/30 bg-primary-soft/60 px-2.5 py-1 text-xs font-bold text-primary hover:bg-primary-soft cursor-pointer"
+        className="min-h-11 cursor-pointer rounded-control border border-primary/30 bg-primary-soft/60 px-3 text-sm font-bold text-primary hover:bg-primary-soft"
       >
         Atur PIN
       </button>
 
       {open && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          // Dirender di dalam sel aksi tabel staf yang `whitespace-nowrap`.
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 whitespace-normal"
           role="dialog"
           aria-modal="true"
           aria-labelledby={`pin-dialog-${userId}`}
@@ -130,10 +125,11 @@ export function StaffPinButton({ userId, userName }: { userId: string; userName:
   );
 }
 
-export function StaffAttendanceCard() {
+export function StaffAttendanceCard({ staff }: { staff: Array<{ id: string; name: string }> }) {
   const [today] = useState(() => todayWib());
-  const [from, setFrom] = useState(() => shiftDateDays(todayWib(), -6));
+  const [from, setFrom] = useState(() => shiftYmd(todayWib(), -6));
   const [to, setTo] = useState(() => todayWib());
+  const [userId, setUserId] = useState('');
 
   const pinStatusQuery = useQuery({
     queryKey: ['attendance-staff-options'],
@@ -142,8 +138,9 @@ export function StaffAttendanceCard() {
   });
 
   const logsQuery = useQuery({
-    queryKey: ['admin-attendance-logs', from, to],
-    queryFn: () => staffFetch<StaffAttendanceDto[]>(`/attendance?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`),
+    queryKey: ['admin-attendance-logs', from, to, userId],
+    queryFn: () =>
+      staffFetch<StaffAttendanceDto[]>(`/attendance?${new URLSearchParams({ from, to, ...(userId ? { userId } : {}) })}`),
     retry: false,
   });
 
@@ -162,13 +159,28 @@ export function StaffAttendanceCard() {
 
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <label className="flex items-center gap-1.5 font-bold text-muted">
+            Staf
+            <select
+              value={userId}
+              onChange={(e) => setUserId(e.target.value)}
+              className="min-h-11 rounded-control border border-line-strong bg-surface px-2.5 text-xs text-ink"
+            >
+              <option value="">Semua staf</option>
+              {staff.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="flex items-center gap-1.5 font-bold text-muted">
             Dari
             <input
               type="date"
               value={from}
               max={today}
-              onChange={(e) => setFrom(e.target.value)}
-              className="rounded-control border border-line-strong bg-surface px-2.5 py-1.5 text-xs text-ink"
+              onChange={(e) => e.target.value && setFrom(e.target.value)}
+              className="min-h-11 rounded-control border border-line-strong bg-surface px-2.5 text-xs text-ink"
             />
           </label>
           <label className="flex items-center gap-1.5 font-bold text-muted">
@@ -177,8 +189,8 @@ export function StaffAttendanceCard() {
               type="date"
               value={to}
               max={today}
-              onChange={(e) => setTo(e.target.value)}
-              className="rounded-control border border-line-strong bg-surface px-2.5 py-1.5 text-xs text-ink"
+              onChange={(e) => e.target.value && setTo(e.target.value)}
+              className="min-h-11 rounded-control border border-line-strong bg-surface px-2.5 text-xs text-ink"
             />
           </label>
         </div>
@@ -210,6 +222,17 @@ export function StaffAttendanceCard() {
               <tr>
                 <td colSpan={5} className="py-4 text-center text-muted">
                   Memuat log absensi...
+                </td>
+              </tr>
+            ) : logsQuery.isError ? (
+              <tr>
+                <td colSpan={5} className="py-4 text-center">
+                  <p role="alert" className="font-semibold text-danger">
+                    {logsQuery.error instanceof ApiClientError ? logsQuery.error.message : 'Log absensi belum bisa dimuat.'}
+                  </p>
+                  <Button variant="secondary" onClick={() => void logsQuery.refetch()}>
+                    Coba lagi
+                  </Button>
                 </td>
               </tr>
             ) : logs.length === 0 ? (

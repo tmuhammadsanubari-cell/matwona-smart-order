@@ -47,6 +47,13 @@ const wibTimeFormat = new Intl.DateTimeFormat('id-ID', { timeZone: 'Asia/Jakarta
 /** Tanggal WIB `YYYY-MM-DD` (filter default "hari ini"). */
 export const todayWib = (now = new Date()) => wibDateFormat.format(now);
 
+/** Geser tanggal kalender `YYYY-MM-DD` sebanyak `days` hari. */
+export function shiftYmd(ymd: string, days: number): string {
+  const date = new Date(`${ymd}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
 /** Jam masuk pesanan dalam WIB, mis. "12.05". */
 export const timeWib = (iso: string) => wibTimeFormat.format(new Date(iso));
 

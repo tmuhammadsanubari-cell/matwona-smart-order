@@ -81,23 +81,6 @@ export class RecommendationsController {
     return { success: true, data: recs };
   }
 
-  @Public()
-  @Get('public')
-  async publicRecommendations(
-    @Query(new ZodValidationPipe(publicRecoQuerySchema)) query: { outletId: string; itemIds?: string },
-  ): Promise<ApiSuccess<unknown>> {
-    const recs = await this.recoService.getRecommendations(query.outletId, parseItemIds(query.itemIds));
-    return { success: true, data: recs };
-  }
-
-  @Public()
-  @Post('events')
-  async recordEvents(
-    @Body(new ZodValidationPipe(recommendationEventBatchSchema)) body: RecommendationEventBatchInput,
-  ): Promise<ApiSuccess<{ recorded: number }>> {
-    const result = await this.recoService.recordEvents(body.outletId, body.sessionId, body.events);
-    return { success: true, data: result };
-  }
 }
 
 /** Rute kanonis publik sesuai docs/API.md (`GET /public/recommendations`, fix QA #92). */

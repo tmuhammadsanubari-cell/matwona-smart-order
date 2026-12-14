@@ -35,6 +35,8 @@ Baca `CLAUDE.md` root dan `docs/design/BRAND.md` dulu.
 
 ## Konvensi
 
+- Pembaruan FE1 12 Desember 2026: opsi dan ikon QRIS checkout dikomentari sesuai arahan PM. Checkout baru selalu `CASHIER`, termasuk bila `qrisEnabled=true`. Instruksi/nomor pager pelanggan hanya untuk `serviceMode=SELF_PICKUP_PAGER`; event pembayaran memuat ulang DTO publik karena payload event tidak menyertakan nomor pager. Acuan verifikasi terbaru: `docs/qa/2026-12-12-fe1-regression.md`.
+
 - Next.js 16 App Router: `params` di page adalah `Promise`, selalu `await params`.
 - Server Component default; `'use client'` hanya untuk interaksi (keranjang, socket, form).
 - Data fetching klien: TanStack Query. Realtime: `socket.io-client` ke `NEXT_PUBLIC_SOCKET_URL`, event dari `SocketEvent` di `shared`.

@@ -15,6 +15,8 @@ export interface RealtimeHandshakeAuth {
   token?: string;
   tableToken?: string;
   orderCode?: string;
+  /** Identitas klien non-browser (mis. `'print-agent'` untuk agen cetak LAN lokal, FR-024 #139). */
+  clientType?: 'web' | 'print-agent';
 }
 
 /** `order.created` → room kasir. Kartu pesanan lengkap. */

@@ -177,7 +177,7 @@ describe('PrintService (Split Print Station)', () => {
       },
       order: { findFirst: vi.fn().mockResolvedValue(sampleOrder) },
     };
-    const realtime = { printTickets: vi.fn() };
+    const realtime = { printTickets: vi.fn(), countPrintAgents: vi.fn().mockResolvedValue(1) };
     const svc = new PrintService(
       prisma as unknown as PrismaService,
       realtime as unknown as RealtimeService,
@@ -217,5 +217,144 @@ describe('PrintService (Split Print Station)', () => {
     const emitted = realtime.printTickets.mock.calls[0]![1];
     const decoded = Buffer.from(emitted.tickets[1].escPosBase64, 'base64');
     expect(decoded.subarray(0, 2)).toEqual(Buffer.from([0x1b, 0x40]));
+  });
+
+  it('memformat jam tiket & tes printer dalam WIB tanpa bergantung TZ server (#139)', async () => {
+    // 05:00 UTC = 12:00 WIB; 18:30 UTC = 01:30 WIB hari berikutnya.
+    const ticketsNoon = buildSplitTickets(
+      sampleOrder,
+      DEFAULT_PRINTER_STATIONS,
+      'Matwona',
+      'Jl. Matwona No. 12',
+      'SELF_PICKUP_PAGER',
+    );
+    expect(ticketsNoon[0]?.plainText).toContain('Waktu  : 26/11/2026 12:00:00 WIB');
+    expect(ticketsNoon[1]?.plainText).toContain('WAKTU  : 26/11/2026 12:00:00 WIB');
+
+    const lateNightOrder = {
+      ...sampleOrder,
+      createdAt: new Date('2026-11-26T18:30:00Z'),
+    } as unknown as OrderWithStationItems;
+    const ticketsLate = buildSplitTickets(
+      lateNightOrder,
+      DEFAULT_PRINTER_STATIONS,
+      'Matwona',
+      'Jl. Matwona No. 12',
+      'TABLE_SERVICE',
+    );
+    expect(ticketsLate[0]?.plainText).toContain('Waktu  : 27/11/2026 01:30:00 WIB');
+
+    const prisma = {
+      outlet: {
+        findUniqueOrThrow: vi.fn().mockResolvedValue({
+          id: 'out-1',
+          name: 'Matwona',
+          address: 'Jl. Matwona No. 12',
+          serviceMode: 'SELF_PICKUP_PAGER',
+          printerStations: [
+            { id: 'kitchen', name: 'Dapur', type: 'NETWORK_LAN', host: '192.168.1.20', port: 9100, isActive: true },
+          ],
+        }),
+      },
+    };
+    const realtime = { printTickets: vi.fn(), countPrintAgents: vi.fn().mockResolvedValue(1) };
+    const prevMode = process.env.PRINT_DISPATCH_MODE;
+    process.env.PRINT_DISPATCH_MODE = 'agent';
+    try {
+      const svc = new PrintService(prisma as unknown as PrismaService, realtime as unknown as RealtimeService);
+      const res = await svc.testPrinter('out-1', 'kitchen');
+      expect(res.success).toBe(true);
+      const sentTicket = realtime.printTickets.mock.calls[0]?.[1]?.tickets?.[0];
+      expect(sentTicket?.plainText).toMatch(/Waktu : \d{2}\/\d{2}\/\d{4} \d{2}:\d{2}:\d{2} WIB/);
+    } finally {
+      if (prevMode === undefined) delete process.env.PRINT_DISPATCH_MODE;
+      else process.env.PRINT_DISPATCH_MODE = prevMode;
+    }
+  });
+
+  it('mengalihkan item dari stasiun nonaktif ke stasiun aktif atau tiket cadangan agar tidak hilang (#139)', () => {
+    const barInactiveStations = [
+      { id: 'cashier', name: 'Kasir Depan', type: 'BROWSER' as const, isActive: true },
+      { id: 'kitchen', name: 'Dapur (Kitchen)', type: 'NETWORK_LAN' as const, host: '192.168.1.20', port: 9100, isActive: true },
+      { id: 'bar', name: 'Bar & Minuman', type: 'BLUETOOTH' as const, isActive: false },
+    ];
+    const tickets = buildSplitTickets(
+      sampleOrder,
+      barInactiveStations,
+      'Matwona',
+      'Jl. Matwona No. 12',
+      'SELF_PICKUP_PAGER',
+    );
+    expect(tickets.map((t) => t.stationId)).toEqual(['cashier', 'kitchen']);
+    const kitchen = tickets[1]!;
+    expect(kitchen.items.map((i) => i.name)).toEqual(['Matwona Sambal Matah Jumbo', 'Kopi Susu Classic Ice']);
+    expect(kitchen.warning).toContain('Bar & Minuman');
+    expect(kitchen.plainText).toContain('ALIHAN STASIUN NONAKTIF: BAR & MINUMAN');
+    expect(kitchen.plainText).toContain('[Asal: Bar & Minuman - nonaktif]');
+
+    // Bila semua stasiun persiapan (kitchen & bar) nonaktif, buat tiket cadangan agar item tetap tercetak.
+    const allPrepInactive = barInactiveStations.map((s) => (s.id === 'cashier' ? s : { ...s, isActive: false }));
+    const fallbackTickets = buildSplitTickets(
+      sampleOrder,
+      allPrepInactive,
+      'Matwona',
+      'Jl. Matwona No. 12',
+      'SELF_PICKUP_PAGER',
+    );
+    expect(fallbackTickets.map((t) => t.stationId)).toEqual(['cashier', 'fallback-prep']);
+    const fallback = fallbackTickets[1]!;
+    expect(fallback.items).toHaveLength(2);
+    expect(fallback.warning).toContain('Dapur (Kitchen)');
+    expect(fallback.warning).toContain('Bar & Minuman');
+  });
+
+  it('mengembalikan gagal pada mode agent bila tidak ada agen cetak lokal yang tersambung (#139)', async () => {
+    const lanStations = [
+      { id: 'cashier', name: 'Kasir', type: 'BROWSER', isActive: true },
+      { id: 'kitchen', name: 'Dapur', type: 'NETWORK_LAN', host: '192.168.1.20', port: 9100, isActive: true },
+    ];
+    const prisma = {
+      outlet: {
+        findUniqueOrThrow: vi.fn().mockResolvedValue({
+          id: 'out-1',
+          name: 'Matwona',
+          address: 'Jl. Matwona No. 12',
+          serviceMode: 'SELF_PICKUP_PAGER',
+          printerStations: lanStations,
+        }),
+      },
+      order: { findFirst: vi.fn().mockResolvedValue(sampleOrder) },
+    };
+    const realtime = { printTickets: vi.fn(), countPrintAgents: vi.fn().mockResolvedValue(0) };
+    const svc = new PrintService(prisma as unknown as PrismaService, realtime as unknown as RealtimeService);
+    const sendSpy = vi.spyOn(svc, 'sendToLanPrinter');
+
+    const results = await svc.printOrder('out-1', 'ord-1', 'kitchen', 'agent');
+    expect(results).toEqual([
+      expect.objectContaining({
+        stationId: 'kitchen',
+        success: false,
+        dispatchedVia: 'PRINT_AGENT',
+        message: expect.stringMatching(/Tidak ada agen cetak lokal yang tersambung/),
+      }),
+    ]);
+    expect(realtime.printTickets).not.toHaveBeenCalled();
+    expect(sendSpy).not.toHaveBeenCalled();
+
+    const prevMode = process.env.PRINT_DISPATCH_MODE;
+    process.env.PRINT_DISPATCH_MODE = 'agent';
+    try {
+      const testRes = await svc.testPrinter('out-1', 'kitchen');
+      expect(testRes).toMatchObject({
+        stationId: 'kitchen',
+        success: false,
+        dispatchedVia: 'PRINT_AGENT',
+        message: expect.stringMatching(/Tidak ada agen cetak lokal yang tersambung/),
+      });
+      expect(realtime.printTickets).not.toHaveBeenCalled();
+    } finally {
+      if (prevMode === undefined) delete process.env.PRINT_DISPATCH_MODE;
+      else process.env.PRINT_DISPATCH_MODE = prevMode;
+    }
   });
 });

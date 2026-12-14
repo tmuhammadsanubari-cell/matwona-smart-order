@@ -7,6 +7,7 @@ import type {
   OrderStatus,
   OrderUpdatedEvent,
   PaymentUpdatedEvent,
+  PrintTicketsEvent,
   StaffOrderDto,
   StockReminderEvent,
 } from 'shared';
@@ -48,6 +49,7 @@ export function useCashierOrders(
     enabled: boolean;
     onNewOrder: (order: StaffOrderDto) => void;
     onStockReminder?: (event: StockReminderEvent) => void;
+    onPrintTickets?: (event: PrintTicketsEvent) => void;
   },
 ) {
   const queryClient = useQueryClient();
@@ -55,6 +57,10 @@ export function useCashierOrders(
   useEffect(() => {
     onStockReminderRef.current = options.onStockReminder;
   }, [options.onStockReminder]);
+  const onPrintTicketsRef = useRef(options.onPrintTickets);
+  useEffect(() => {
+    onPrintTicketsRef.current = options.onPrintTickets;
+  }, [options.onPrintTickets]);
   const [connected, setConnected] = useState(false);
   const onNewOrder = useRef(options.onNewOrder);
   useEffect(() => {
@@ -98,6 +104,7 @@ export function useCashierOrders(
       onStockReminderRef.current?.(event);
       void queryClient.invalidateQueries({ queryKey: ['cashier-operational-info'] });
     });
+    socket.on(SocketEvent.PRINT_TICKETS, (event: PrintTicketsEvent) => onPrintTicketsRef.current?.(event));
     return () => {
       socket.disconnect();
     };
@@ -108,7 +115,7 @@ export function useCashierOrders(
 
 export type OrderAction =
   | { kind: 'status'; status: OrderStatus }
-  | { kind: 'paid' }
+  | { kind: 'paid'; pagerNumber?: string }
   | { kind: 'cancel'; reason: string };
 
 /** Aksi kasir: ubah status, tandai lunas, batal. Hasil server langsung masuk cache. */
@@ -119,7 +126,12 @@ export function useOrderAction() {
       if (action.kind === 'status') {
         return staffFetch<StaffOrderDto>(`/orders/${id}/status`, { method: 'PATCH', body: JSON.stringify({ status: action.status }) });
       }
-      if (action.kind === 'paid') return staffFetch<StaffOrderDto>(`/orders/${id}/mark-paid`, { method: 'POST', body: '{}' });
+      if (action.kind === 'paid') {
+        return staffFetch<StaffOrderDto>(`/orders/${id}/mark-paid`, {
+          method: 'POST',
+          body: JSON.stringify({ pagerNumber: action.pagerNumber }),
+        });
+      }
       return staffFetch<StaffOrderDto>(`/orders/${id}/cancel`, { method: 'POST', body: JSON.stringify({ reason: action.reason }) });
     },
     onSuccess: (order) => applyOrder(queryClient, order),

@@ -75,6 +75,7 @@ export type RecoEventType = (typeof RecoEventType)[keyof typeof RecoEventType];
 
 export const socketRoom = {
   cashier: (outletId: string) => `outlet:${outletId}:cashier`,
+  printAgent: (outletId: string) => `outlet:${outletId}:print-agent`,
   menu: (outletId: string) => `outlet:${outletId}:menu`,
   order: (orderCode: string) => `order:${orderCode}`,
 };

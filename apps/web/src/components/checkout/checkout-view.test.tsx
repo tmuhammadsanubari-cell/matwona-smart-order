@@ -64,14 +64,14 @@ describe('Checkout (FR-004, FR-006)', () => {
     expect(screen.getByRole('link', { name: 'Lihat menu' }).getAttribute('href')).toBe(`/m/matwona/t/${TOKEN}`);
   });
 
-  it('ringkasan pesanan, catatan, total; opsi QRIS aktif, bayar di kasir default terpilih', async () => {
+  it('ringkasan pesanan, catatan, total; QRIS disembunyikan, bayar di kasir terpilih', async () => {
     saveCart([{ menuItemId: 't1', name: 'Tuna Sambal Matah', unitPrice: 45000, quantity: 2, note: 'sambal dipisah' }]);
     renderCheckout();
     expect(await screen.findByText('2× Tuna Sambal Matah')).toBeTruthy();
     expect(screen.getByText('Catatan: sambal dipisah')).toBeTruthy();
     expect(screen.getAllByText('Rp 90.000').length).toBeGreaterThan(0);
     expect((screen.getByRole('radio', { name: /Bayar di Kasir/ }) as HTMLInputElement).checked).toBe(true);
-    expect((screen.getByRole('radio', { name: /^QRIS/ }) as HTMLInputElement).disabled).toBe(false);
+    expect(screen.queryByRole('radio', { name: /^QRIS/ })).toBeNull();
   });
 
   it('outlet qrisEnabled=false menyembunyikan opsi QRIS dan menampilkan info pager kasir', async () => {
@@ -209,4 +209,23 @@ describe('Checkout (FR-004, FR-006)', () => {
     expect((await screen.findByRole('alert')).textContent).toContain('sudah habis');
     expect((screen.getByRole('button', { name: /^Pesan Sekarang/ }) as HTMLButtonElement).disabled).toBe(true);
   });
+});
+
+// Verify both backend settings and absent legacy fields during the QRIS pause.
+it.each([
+  ['SELF_PICKUP_PAGER', true], ['SELF_PICKUP_PAGER', false],
+  ['TABLE_SERVICE', true], ['TABLE_SERVICE', false], [undefined, undefined],
+] as const)('checkout mode %s, QRIS flag %s always submits CASHIER', async (serviceMode, qrisEnabled) => {
+  saveCart([{ menuItemId: 't1', name: 'Tuna Sambal Matah', unitPrice: 45000, quantity: 1 }]);
+  fetchMock.mockResolvedValue(ORDER);
+  render(<CheckoutView token={TOKEN} outletSlug="matwona" tableLabel="5" menu={{ ...MENU, outlet: { ...MENU.outlet, serviceMode, qrisEnabled } }} />);
+  await screen.findByText('1\u00d7 Tuna Sambal Matah');
+  expect(screen.queryByRole('radio', { name: /^QRIS/ })).toBeNull();
+  expect(Boolean(screen.queryByText(/mengambil pager antrean/i))).toBe(serviceMode === 'SELF_PICKUP_PAGER');
+  expect(Boolean(screen.queryByText(/sekaligus pengambilan pager/i))).toBe(serviceMode === 'SELF_PICKUP_PAGER');
+  fillName();
+  submit();
+  await waitFor(() => expect(replace).toHaveBeenCalled());
+  const [, init] = fetchMock.mock.calls.find(([path]) => path === '/public/orders')!;
+  expect(JSON.parse(init!.body as string).paymentMethod).toBe('CASHIER');
 });

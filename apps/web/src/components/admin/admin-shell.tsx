@@ -34,7 +34,7 @@ export const ADMIN_NAV: NavItem[] = [
   { label: 'Beranda', href: '/admin', icon: 'M3 11l9-7 9 7M5 10v10h14V10' },
   { label: 'Menu', href: '/admin/menu', icon: 'M4 6h16M4 12h16M4 18h10' },
   { label: 'Meja & QR', href: '/admin/tables', icon: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h3v3h-3zM17 20h4v-3' },
-  { label: 'Dashboard Kasir', href: '/cashier', icon: 'M3 11h18v9H3zM6 11V5h8v6M7 15h4' },
+  { label: 'Dashboard Kasir', href: '/admin/cashier', icon: 'M3 11h18v9H3zM6 11V5h8v6M7 15h4' },
   { label: 'Analitik', href: '/admin/analytics', icon: 'M4 20V10M10 20V4M16 20v-7M22 20H2' },
   { label: 'Promo', href: '/admin/promos', icon: 'M20 12l-8 8-9-9V3h8zM7.5 7.5h.01' },
   {

@@ -136,7 +136,7 @@ def health() -> dict:
 @app.get("/internal/recommend", dependencies=[Depends(require_internal_key)])
 def recommend(outlet_id: str, cart_item_ids: str = "", limit: int = 3) -> dict:
     """Rekomendasi menu: FP-Growth association rules, fallback popularitas per slot waktu WIB."""
-    now = datetime.now()
+    now = datetime.now(tz=WIB)
     current_slot = time_slot(now)
     cart = [it.strip() for it in cart_item_ids.split(",") if it.strip()]
 

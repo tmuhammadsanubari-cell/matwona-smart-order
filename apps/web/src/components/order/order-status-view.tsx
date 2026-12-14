@@ -84,8 +84,17 @@ export function OrderStatusView({ outlet, code }: OrderStatusViewProps) {
     });
     socket.on('disconnect', () => setConnected(false));
     socket.on('connect_error', () => setConnected(false));
-    socket.on(SocketEvent.ORDER_UPDATED, (event: OrderUpdatedEvent) => patch({ status: event.status }));
-    socket.on(SocketEvent.PAYMENT_UPDATED, (event: PaymentUpdatedEvent) => patch({ paymentStatus: event.paymentStatus }));
+    socket.on(SocketEvent.ORDER_UPDATED, (event: OrderUpdatedEvent) => {
+      if (event.orderCode !== code) return;
+      patch({ status: event.status });
+      void queryClient.invalidateQueries({ queryKey: ['order', code] });
+    });
+    socket.on(SocketEvent.PAYMENT_UPDATED, (event: PaymentUpdatedEvent) => {
+      if (event.orderCode !== code) return;
+      patch({ paymentStatus: event.paymentStatus });
+      // Public events omit the pager number; fetch the authenticated public DTO.
+      void queryClient.invalidateQueries({ queryKey: ['order', code] });
+    });
     return () => {
       socket.disconnect();
     };
@@ -181,12 +190,21 @@ export function OrderStatusView({ outlet, code }: OrderStatusViewProps) {
             {order.paymentMethod === 'CASHIER'
               ? order.paymentStatus === 'PAID'
                 ? 'Sudah dibayar di kasir. Terima kasih!'
-                : `Bayar di kasir sebesar ${formatRupiah(order.totalAmount)} dengan menyebut kode pesananmu untuk pelunasan & pengambilan pager.`
+                : order.status === 'CANCELLED'
+                  ? 'Pesanan sudah dibatalkan.'
+                  : `Bayar di kasir sebesar ${formatRupiah(order.totalAmount)} dengan menyebut kode pesananmu untuk pelunasan${order.serviceMode === 'SELF_PICKUP_PAGER' ? ' & pengambilan pager' : ''}.`
               : order.paymentStatus === 'PAID'
                 ? 'Pembayaran QRIS berhasil diterima. Terima kasih!'
                 : `Scan kode QRIS di bawah sebesar ${formatRupiah(order.totalAmount)} lalu konfirmasi ke kasir saat disajikan.`}
           </p>
         </div>
+
+        {order.serviceMode === 'SELF_PICKUP_PAGER' && order.pagerNumber?.trim() && order.status !== 'CANCELLED' && (
+          <Card className="border-primary/30 text-center">
+            <p className="text-sm font-bold text-muted">Nomor Pager</p>
+            <p className="break-words text-2xl font-extrabold text-primary">{order.pagerNumber}</p>
+          </Card>
+        )}
 
         {canRetryPayment && (
           <Card className="flex flex-col gap-3 border-primary/30">

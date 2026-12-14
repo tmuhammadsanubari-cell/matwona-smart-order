@@ -46,3 +46,77 @@ it('shows live recommendations, tracks events, and flags additions for order att
   expect(events.map((batch) => batch.events[0].eventType)).toEqual(['IMPRESSION', 'CLICK', 'ADD_TO_CART']);
   expect(new Set(events.map((batch) => batch.sessionId)).size).toBe(1);
 });
+
+const SECOND_ID = '0192f0aa-1111-7000-8000-000000000003';
+function renderPanel(source: 'CART_ASSOCIATION' | 'POPULAR_NOW' = 'CART_ASSOCIATION', enabled = true, currentItemIds: string[] = []) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(<QueryClientProvider client={client}><RecommendationPanel
+    outletId={OUTLET_ID} tableToken="meja-1" source={source} enabled={enabled} currentItemIds={currentItemIds}
+    menuItems={new Map([[ITEM_ID, ITEM], [SECOND_ID, { ...ITEM, id: SECOND_ID, name: 'Lemon Tea' }]])}
+  /></QueryClientProvider>);
+}
+function recordedEvents() {
+  return fetchMock.mock.calls.filter(([path]) => path === '/public/recommendation-events')
+    .map(([, init]) => JSON.parse(init!.body as string).events[0]);
+}
+
+it.each([
+  ['CART_ASSOCIATION', 'POPULAR_NOW'], ['POPULAR_NOW', 'CART_ASSOCIATION'],
+  ['CART_ASSOCIATION', 'CART_ASSOCIATION'], ['POPULAR_NOW', 'POPULAR_NOW'],
+  ['CART_ASSOCIATION', undefined], ['POPULAR_NOW', undefined],
+] as const)('panel %s preserves API item source %s for impression, click and addition', async (panelSource, itemSource) => {
+  fetchMock.mockImplementation(async (path) => path.startsWith('/public/recommendations?')
+    ? [{ ...ITEM, source: itemSource }] : { recorded: 1 });
+  renderPanel(panelSource);
+  fireEvent.click(await screen.findByRole('button', { name: 'Tambah rekomendasi Es Teh Manis' }));
+  await waitFor(() => expect(recordedEvents()).toHaveLength(3));
+  expect(recordedEvents()).toEqual(['IMPRESSION', 'CLICK', 'ADD_TO_CART'].map((eventType) => ({
+    menuItemId: ITEM_ID, eventType, source: itemSource ?? panelSource,
+  })));
+});
+
+it('mixed cart recommendations keep separate sources per item', async () => {
+  fetchMock.mockImplementation(async (path) => path.startsWith('/public/recommendations?')
+    ? [{ ...ITEM, source: 'POPULAR_NOW' }, { ...ITEM, id: SECOND_ID, name: 'Lemon Tea', source: 'CART_ASSOCIATION' }]
+    : { recorded: 1 });
+  renderPanel();
+  fireEvent.click(await screen.findByRole('button', { name: 'Tambah rekomendasi Es Teh Manis' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Tambah rekomendasi Lemon Tea' }));
+  expect(recordedEvents().filter((event) => event.menuItemId === ITEM_ID).every((event) => event.source === 'POPULAR_NOW')).toBe(true);
+  expect(recordedEvents().filter((event) => event.menuItemId === SECOND_ID).every((event) => event.source === 'CART_ASSOCIATION')).toBe(true);
+  expect(recordedEvents()).toHaveLength(6);
+  expect(useCart.getState().lines).toHaveLength(2);
+});
+
+it('event API failures do not prevent cart additions', async () => {
+  fetchMock.mockImplementation(async (path) => {
+    if (path.startsWith('/public/recommendations?')) return [{ ...ITEM, source: 'POPULAR_NOW' }];
+    throw new Error('Metrics unavailable');
+  });
+  renderPanel();
+  fireEvent.click(await screen.findByRole('button', { name: 'Tambah rekomendasi Es Teh Manis' }));
+  expect(useCart.getState().lines).toMatchObject([{ menuItemId: ITEM_ID, fromRecommendation: true }]);
+});
+
+it('blocked sessionStorage does not break ordering', async () => {
+  const getItem = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new DOMException('Blocked', 'SecurityError'); });
+  try {
+    renderPanel();
+    fireEvent.click(await screen.findByRole('button', { name: 'Tambah rekomendasi Es Teh Manis' }));
+    expect(useCart.getState().lines).toHaveLength(1);
+  } finally {
+    getItem.mockRestore();
+  }
+});
+
+it('closed cart does not fetch or record impressions', () => {
+  renderPanel('CART_ASSOCIATION', false);
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
+it('items already in the cart are excluded from impressions', async () => {
+  renderPanel('CART_ASSOCIATION', true, [ITEM_ID]);
+  await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+  expect(screen.queryByRole('button', { name: /Tambah rekomendasi/ })).toBeNull();
+  expect(recordedEvents()).toEqual([]);
+});

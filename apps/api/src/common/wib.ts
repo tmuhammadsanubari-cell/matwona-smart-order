@@ -28,6 +28,18 @@ export function formatWibDateTime(at: Date): string {
   return new Date(at.getTime() + WIB_OFFSET_MS).toISOString().slice(0, 19).replace('T', ' ');
 }
 
+/** Format `DD/MM/YYYY HH:mm:ss WIB` deterministik untuk tiket cetak tanpa bergantung TZ server/OS (#139). */
+export function formatWibTicketTime(at: Date): string {
+  const shifted = new Date(at.getTime() + WIB_OFFSET_MS);
+  const dd = String(shifted.getUTCDate()).padStart(2, '0');
+  const mm = String(shifted.getUTCMonth() + 1).padStart(2, '0');
+  const yyyy = shifted.getUTCFullYear();
+  const hh = String(shifted.getUTCHours()).padStart(2, '0');
+  const min = String(shifted.getUTCMinutes()).padStart(2, '0');
+  const sec = String(shifted.getUTCSeconds()).padStart(2, '0');
+  return `${dd}/${mm}/${yyyy} ${hh}:${min}:${sec} WIB`;
+}
+
 /** Rentang UTC `[gte, lt)` yang mencakup hari WIB `from` sampai `to` (inklusif). */
 export function wibDayRange(from: string, to: string): { gte: Date; lt: Date } {
   const start = (date: string) => new Date(`${date}T00:00:00Z`).getTime() - WIB_OFFSET_MS;

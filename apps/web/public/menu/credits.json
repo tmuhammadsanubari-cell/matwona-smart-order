@@ -26,6 +26,11 @@
     "processing": "PNG asli disalin tanpa crop atau perubahan proporsi; Next Image mengoptimalkan pengiriman sesuai ukuran layar.",
     "mapped": [
       {
+        "name": "Paket Barendo Ori.png",
+        "url": "https://drive.google.com/file/d/12lkqOZUSm5kaW3Ip_VMPmX2QFP9g1_Wg/view?usp=drivesdk",
+        "target": "paket-nasi-telur-barendo.png"
+      },
+      {
         "index": 0,
         "name": "Milk Tea Hot.png",
         "url": "https://drive.google.com/file/d/1Cw8Ke27VVCbjTl-_WyWuAW9Qur2QvTXt/view?usp=drivesdk",

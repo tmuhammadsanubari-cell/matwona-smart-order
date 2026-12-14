@@ -209,7 +209,7 @@ export const MATWONA_CATALOG: CatalogSection[] = [
     name: 'Paket Nasi Telur Barendo',
     printerStation: 'kitchen',
     items: [
-      item('TL-NSP', 'Paket Nasi Telur Barendo', 13000, 'Nasi dengan telur barendo renyah.', undefined, false, 'Paket Nasi Telur Barendo', 'Original', 'Non-Pedas'),
+      item('TL-NSP', 'Paket Nasi Telur Barendo', 13000, 'Nasi dengan telur barendo renyah.', 'paket-nasi-telur-barendo.png', false, 'Paket Nasi Telur Barendo', 'Original', 'Non-Pedas'),
       item(
         'TL-CHO',
         'Paket Nasi Telur Barendo Chilli Oil',

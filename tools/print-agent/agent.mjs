@@ -168,7 +168,10 @@ async function startCli() {
     reconnection: true,
     reconnectionDelay: 2000,
     reconnectionDelayMax: 15000,
-    auth: bearerToken ? { token: bearerToken } : {},
+    auth: {
+      ...(bearerToken ? { token: bearerToken } : {}),
+      clientType: 'print-agent',
+    },
     extraHeaders: cookieHeader ? { cookie: cookieHeader } : {},
   });
 

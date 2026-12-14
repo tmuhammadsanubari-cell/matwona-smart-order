@@ -172,6 +172,7 @@ Catatan implementasi (S2-04):
 | ✅ | DELETE | `/staff/:id` | ADMIN |
 
 Catatan implementasi (diperbarui 9 Des):
+- `GET /promos` → `PromoDto[]` terbaru dulu, termasuk `itemCount` dan `menuItemIds` (kosong = berlaku untuk semua menu).
 - `PUT /promos/:id` menerima perubahan parsial (`updatePromoSchema`, Zod): judul, deskripsi, banner HTTPS, tipe/nilai diskon (PERCENT maks. 100), minimal belanja, kuota, hari aktif, tanggal mulai–selesai (`startsOn <= endsOn`), status aktif, dan `menuItemIds` milik outlet.
 - `POST /promos` divalidasi `createPromoSchema` (Zod): `{ title (2–80), description? (≤ 300), bannerUrl? (HTTPS), discountType: "PERCENT"|"NOMINAL", discountValue (int > 0; maks. 100 untuk PERCENT), minPurchase? (int ≥ 0), maxQuantity? (int ≥ 1 atau null), activeDays? (1–7), startsOn? (YYYY-MM-DD), endsOn? (YYYY-MM-DD ≥ startsOn), menuItemIds? (UUID milik outlet) }`. Response `PromoDto` memuat `bannerUrl`, `maxQuantity`, dan `usedQuantity`.
 - `POST /staff` divalidasi `createStaffSchema` (Zod), menerima `pin` opsional (4–6 digit). `PATCH /staff/:id/pin` body `{ pin }` (4–6 digit, skema `setStaffPinSchema`) → `StaffDto` dengan `hasPin`. Password & PIN di-hash bcrypt memakai `BCRYPT_COST` dari env (FR-030).

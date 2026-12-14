@@ -13,8 +13,19 @@ export interface MappingRow {
 
 const normalize = (header: string) => header.trim().toLowerCase();
 
-/** Pisahkan satu baris CSV dengan pemisah koma; tanda kutip ganda boleh membungkus koma. */
-function splitCsvLine(line: string): string[] {
+/** Pemisah kolom: `;` (Excel Indonesia), tab, atau koma; sama dengan `detectCsvDelimiter` di API. */
+function detectDelimiter(line: string): ',' | ';' | '\t' {
+  const unquoted = line.replace(/"[^"]*"/g, '');
+  const commas = unquoted.split(',').length - 1;
+  const semis = unquoted.split(';').length - 1;
+  const tabs = unquoted.split('\t').length - 1;
+  if (semis > commas && semis >= tabs) return ';';
+  if (tabs > commas && tabs > semis) return '\t';
+  return ',';
+}
+
+/** Pisahkan satu baris CSV; tanda kutip ganda boleh membungkus pemisah. */
+function splitCsvLine(line: string, delimiter: string): string[] {
   const cells: string[] = [];
   let current = '';
   let quoted = false;
@@ -27,7 +38,7 @@ function splitCsvLine(line: string): string[] {
       } else {
         quoted = !quoted;
       }
-    } else if (ch === ',' && !quoted) {
+    } else if (ch === delimiter && !quoted) {
       cells.push(current);
       current = '';
     } else {
@@ -47,7 +58,7 @@ export function readCsvHeaders(text: string): string[] {
   if (!firstLine) return [];
   const seen = new Set<string>();
   const headers: string[] = [];
-  for (const cell of splitCsvLine(firstLine)) {
+  for (const cell of splitCsvLine(firstLine, detectDelimiter(firstLine))) {
     const header = cell.trim();
     if (!header || seen.has(normalize(header))) continue;
     seen.add(normalize(header));

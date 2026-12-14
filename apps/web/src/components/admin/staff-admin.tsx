@@ -1,12 +1,17 @@
 'use client';
 
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useState, type FormEvent } from 'react';
+import { createStaffSchema, resetStaffPasswordSchema } from 'shared';
+import type { CreateStaffInput } from 'shared';
+import { Badge, BottomSheet, Button, Card, Input } from '@/components/ui';
+import { ApiClientError } from '@/lib/api';
+import { staffFetch } from '@/lib/staff-api';
+import { ConfirmSheet } from './confirm-sheet';
+import { AdminNotice, type Notice } from './admin-notice';
 import { StaffAttendanceCard, StaffPinButton } from './staff-attendance-card';
 
-import { useEffect, useState } from 'react';
-import { Badge, Button, Card } from '@/components/ui';
-import { staffFetch } from '@/lib/staff-api';
-
-interface StaffUser {
+export interface StaffUser {
   id: string;
   name: string;
   email: string;
@@ -16,276 +21,293 @@ interface StaffUser {
   createdAt: string;
 }
 
-export function StaffAdmin() {
-  const [staff, setStaff] = useState<StaffUser[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [showModal, setShowModal] = useState(false);
+const errorText = (error: unknown, fallback: string) => (error instanceof ApiClientError ? error.message : fallback);
+
+const formatLastLogin = (iso: string) =>
+  new Intl.DateTimeFormat('id-ID', {
+    timeZone: 'Asia/Jakarta',
+    day: 'numeric',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(new Date(iso));
+
+/** Password awal bila admin tidak mengisinya; harus sama dengan `StaffService.create` di API. */
+const DEFAULT_PASSWORD = { ADMIN: 'Admin123!', CASHIER: 'Kasir123!' } as const;
+
+const SELECT =
+  'min-h-12 w-full rounded-control border-[1.5px] border-line-strong bg-surface px-3.5 text-base text-ink focus:border-primary focus:outline-none';
+
+function AddStaffSheet({ onClose, onCreated }: { onClose: () => void; onCreated: (name: string) => void }) {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [role, setRole] = useState<'ADMIN' | 'CASHIER'>('CASHIER');
-  const [saving, setSaving] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Partial<Record<keyof CreateStaffInput, string>>>({});
 
-  const loadStaff = () => {
-    staffFetch<StaffUser[]>('/staff')
-      .then((data) => setStaff(data))
-      .catch(() => {
-        // Fallback demo users if offline
-        setStaff([
-          { id: 'u1', name: 'Owner Matwona', email: 'owner@matwona.local', role: 'ADMIN', isActive: true, lastLoginAt: '2026-11-11T09:15:00Z', createdAt: '2026-11-01T00:00:00Z' },
-          { id: 'u2', name: 'Kasir 1', email: 'kasir@matwona.local', role: 'CASHIER', isActive: true, lastLoginAt: '2026-11-11T10:01:00Z', createdAt: '2026-11-01T00:00:00Z' },
-        ]);
-      })
-      .finally(() => setLoading(false));
-  };
+  const create = useMutation({
+    mutationFn: (input: CreateStaffInput) => staffFetch<StaffUser>('/staff', { method: 'POST', body: JSON.stringify(input) }),
+    onSuccess: (_, input) => onCreated(input.name),
+  });
 
-  useEffect(() => {
-    loadStaff();
-  }, []);
-
-  const toggleStatus = async (id: string) => {
-    try {
-      await staffFetch(`/staff/${id}/toggle`, { method: 'PATCH' });
-      loadStaff();
-    } catch {
-      setStaff((prev) =>
-        prev.map((u) => (u.id === id ? { ...u, isActive: !u.isActive } : u)),
-      );
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    const parsed = createStaffSchema.safeParse({
+      name: name.trim(),
+      email: email.trim(),
+      password: password.trim() || undefined,
+      role,
+    });
+    if (!parsed.success) {
+      setFieldErrors(Object.fromEntries(parsed.error.issues.map((i) => [i.path[0], i.message])));
+      return;
     }
-  };
-
-  const handleAddStaff = async () => {
-    if (!name.trim() || !email.trim()) return;
-    setSaving(true);
-    setErrorMsg(null);
-    try {
-      await staffFetch('/staff', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: name.trim(),
-          email: email.trim(),
-          password: password.trim() || undefined,
-          role,
-        }),
-      });
-      setName('');
-      setEmail('');
-      setPassword('');
-      setShowModal(false);
-      loadStaff();
-    } catch (e: unknown) {
-      setErrorMsg((e as { message?: string })?.message ?? 'Gagal menambahkan staf.');
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleDelete = async (id: string) => {
-    if (!window.confirm('Yakin ingin menghapus akun staf ini?')) return;
-    try {
-      await staffFetch(`/staff/${id}`, { method: 'DELETE' });
-      loadStaff();
-    } catch (e: unknown) {
-      alert((e as { message?: string })?.message ?? 'Gagal menghapus staf.');
-    }
+    setFieldErrors({});
+    create.mutate(parsed.data);
   };
 
   return (
+    <BottomSheet open onClose={onClose} title="Tambah Staf Baru">
+      <form onSubmit={submit} noValidate className="flex flex-col gap-3">
+        <Input
+          label="Nama Lengkap"
+          placeholder="Contoh: Siti Rahmawati"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          error={fieldErrors.name}
+        />
+        <Input
+          label="Email Login"
+          type="email"
+          placeholder="kasir@matwona.local"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          error={fieldErrors.email}
+        />
+        <Input
+          label="Password (Opsional)"
+          type="password"
+          autoComplete="new-password"
+          hint={`Minimal 8 karakter. Bila dikosongkan, password awal ${DEFAULT_PASSWORD[role]}.`}
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          error={fieldErrors.password}
+        />
+        <label className="flex flex-col gap-1.5 text-sm font-bold text-ink">
+          Peran / Hak Akses
+          <select value={role} onChange={(e) => setRole(e.target.value as 'ADMIN' | 'CASHIER')} className={SELECT}>
+            <option value="CASHIER">Kasir (pesanan &amp; pembayaran)</option>
+            <option value="ADMIN">Administrator (akses lengkap)</option>
+          </select>
+        </label>
+        {create.isError && <AdminNotice notice={{ tone: 'error', text: errorText(create.error, 'Gagal menambahkan staf.') }} />}
+        <div className="flex gap-2">
+          <Button type="button" variant="secondary" fullWidth onClick={onClose}>
+            Batal
+          </Button>
+          <Button type="submit" fullWidth loading={create.isPending}>
+            Simpan Akun
+          </Button>
+        </div>
+      </form>
+    </BottomSheet>
+  );
+}
+
+function ResetPasswordSheet({ user, onClose, onDone }: { user: StaffUser; onClose: () => void; onDone: () => void }) {
+  const [password, setPassword] = useState('');
+  const [invalid, setInvalid] = useState<string | undefined>();
+
+  const reset = useMutation({
+    mutationFn: (value: string) => staffFetch(`/staff/${user.id}/password`, { method: 'PATCH', body: JSON.stringify({ password: value }) }),
+    onSuccess: onDone,
+  });
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    const parsed = resetStaffPasswordSchema.safeParse({ password });
+    if (!parsed.success) {
+      setInvalid(parsed.error.issues[0]?.message);
+      return;
+    }
+    setInvalid(undefined);
+    reset.mutate(parsed.data.password);
+  };
+
+  return (
+    <BottomSheet open onClose={onClose} title={`Reset password ${user.name}`}>
+      <form onSubmit={submit} noValidate className="flex flex-col gap-3">
+        <Input
+          label="Password baru"
+          type="password"
+          autoComplete="new-password"
+          hint="Minimal 8 karakter. Staf akan keluar dari semua perangkat."
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          error={invalid}
+        />
+        {reset.isError && <AdminNotice notice={{ tone: 'error', text: errorText(reset.error, 'Gagal mereset password.') }} />}
+        <div className="flex gap-2">
+          <Button type="button" variant="secondary" fullWidth onClick={onClose}>
+            Batal
+          </Button>
+          <Button type="submit" fullWidth loading={reset.isPending}>
+            Simpan Password
+          </Button>
+        </div>
+      </form>
+    </BottomSheet>
+  );
+}
+
+/** Kelola akun staf (FR-021) dan rekap absensi (FR-030). */
+export function StaffAdmin() {
+  const queryClient = useQueryClient();
+  const staffQuery = useQuery({ queryKey: ['staff'], queryFn: () => staffFetch<StaffUser[]>('/staff') });
+  const [adding, setAdding] = useState(false);
+  const [resetting, setResetting] = useState<StaffUser | null>(null);
+  const [deleting, setDeleting] = useState<StaffUser | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
+
+  const reload = () => void queryClient.invalidateQueries({ queryKey: ['staff'] });
+
+  const toggle = useMutation({
+    mutationFn: (user: StaffUser) => staffFetch(`/staff/${user.id}/toggle`, { method: 'PATCH' }),
+    onSuccess: (_, user) => {
+      setNotice({ tone: 'success', text: `${user.name} ${user.isActive ? 'dinonaktifkan' : 'diaktifkan'}.` });
+      reload();
+    },
+    onError: (error) => setNotice({ tone: 'error', text: errorText(error, 'Status staf gagal diubah. Coba lagi.') }),
+  });
+
+  const remove = useMutation({
+    mutationFn: (user: StaffUser) => staffFetch(`/staff/${user.id}`, { method: 'DELETE' }),
+    onSuccess: (_, user) => {
+      setDeleting(null);
+      setNotice({ tone: 'success', text: `Akun ${user.name} dihapus.` });
+      reload();
+    },
+  });
+
+  const staff = staffQuery.data ?? [];
+
+  return (
     <div className="flex flex-col gap-6">
-      {/* Top action */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h2 className="text-base font-extrabold text-ink">Daftar Staf & Kasir</h2>
-          <p className="text-sm font-semibold text-muted">
-            Kelola hak akses kasir dan administrator dapur outlet Matwona.
-          </p>
+          <h2 className="text-base font-extrabold text-ink">Daftar Staf &amp; Kasir</h2>
+          <p className="text-sm font-semibold text-muted">Kelola hak akses kasir dan administrator outlet Matwona.</p>
         </div>
-        <Button onClick={() => setShowModal(true)}>+ Tambah Staf Baru</Button>
+        <Button onClick={() => setAdding(true)}>+ Tambah Staf Baru</Button>
       </div>
 
-      {/* Staff Table */}
-      <Card className="overflow-x-auto p-0">
-        <table className="w-full text-left text-sm">
-          <thead className="border-b border-line bg-cream/30 text-xs font-black uppercase text-muted">
-            <tr>
-              <th className="px-5 py-3.5">Nama & Email</th>
-              <th className="px-5 py-3.5">Peran</th>
-              <th className="px-5 py-3.5">Status</th>
-              <th className="px-5 py-3.5">Terakhir Login</th>
-              <th className="px-5 py-3.5 text-right">Aksi</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-line">
-            {loading ? (
+      {notice && <AdminNotice notice={notice} />}
+
+      {staffQuery.isError && (
+        <div className="flex flex-col items-start gap-2">
+          <AdminNotice notice={{ tone: 'error', text: errorText(staffQuery.error, 'Data staf belum bisa dimuat.') }} />
+          <Button variant="secondary" onClick={() => void staffQuery.refetch()}>
+            Coba lagi
+          </Button>
+        </div>
+      )}
+
+      {staffQuery.isPending ? (
+        <p className="font-semibold text-muted">Memuat data staf...</p>
+      ) : staffQuery.data && staff.length === 0 ? (
+        <p className="font-semibold text-muted">Belum ada staf terdaftar.</p>
+      ) : null}
+
+      {staff.length > 0 && (
+        <Card padding="none" className="overflow-x-auto">
+          {/* Di bawah lg tiap baris ditumpuk supaya tombol aksi tidak tersembunyi di luar layar. */}
+          <table className="block w-full text-left text-sm lg:table">
+            <thead className="hidden border-b border-line bg-cream/30 text-xs font-black text-muted uppercase lg:table-header-group">
               <tr>
-                <td colSpan={5} className="py-8 text-center text-muted font-semibold">
-                  Memuat data staf...
-                </td>
+                <th className="px-5 py-3.5">Nama &amp; Email</th>
+                <th className="px-5 py-3.5">Peran</th>
+                <th className="px-5 py-3.5">Status</th>
+                <th className="px-5 py-3.5">Terakhir Login</th>
+                <th className="px-5 py-3.5 text-right">Aksi</th>
               </tr>
-            ) : staff.length === 0 ? (
-              <tr>
-                <td colSpan={5} className="py-8 text-center text-muted font-semibold">
-                  Belum ada staf terdaftar.
-                </td>
-              </tr>
-            ) : (
-              staff.map((u) => (
-                <tr key={u.id} className="transition-colors hover:bg-cream/15">
-                  <td className="px-5 py-4">
+            </thead>
+            <tbody className="block divide-y divide-line lg:table-row-group">
+              {staff.map((u) => (
+                <tr key={u.id} aria-label={u.name} className="flex flex-wrap items-center gap-2 p-4 lg:table-row lg:p-0">
+                  <td className="w-full min-w-0 break-words lg:w-auto lg:px-5 lg:py-4">
                     <p className="font-extrabold text-ink">{u.name}</p>
-                    <p className="text-xs text-muted font-mono">{u.email}</p>
+                    <p className="font-mono text-xs text-muted">{u.email}</p>
                   </td>
-                  <td className="px-5 py-4">
-                    <Badge tone={u.role === 'ADMIN' ? 'primary' : 'info'}>
-                      {u.role === 'ADMIN' ? 'Administrator' : 'Kasir / Staf'}
-                    </Badge>
+                  <td className="lg:px-5 lg:py-4">
+                    <Badge tone={u.role === 'ADMIN' ? 'primary' : 'info'}>{u.role === 'ADMIN' ? 'Administrator' : 'Kasir / Staf'}</Badge>
                   </td>
-                  <td className="px-5 py-4">
-                    <span
-                      className={`inline-flex items-center gap-1.5 text-xs font-bold ${
-                        u.isActive ? 'text-success' : 'text-muted'
-                      }`}
-                    >
-                      <span
-                        className={`size-2 rounded-full ${
-                          u.isActive ? 'bg-success' : 'bg-muted'
-                        }`}
-                      />
-                      {u.isActive ? 'Aktif' : 'Nonaktif'}
-                    </span>
+                  <td className="lg:px-5 lg:py-4">
+                    <Badge tone={u.isActive ? 'success' : 'neutral'}>{u.isActive ? 'Aktif' : 'Nonaktif'}</Badge>
                   </td>
-                  <td className="px-5 py-4 text-xs font-semibold text-muted">
-                    {u.lastLoginAt
-                      ? new Date(u.lastLoginAt).toLocaleString('id-ID', {
-                          day: 'numeric',
-                          month: 'short',
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })
-                      : 'Belum pernah login'}
+                  <td className="text-xs font-semibold whitespace-nowrap text-muted lg:px-5 lg:py-4">
+                    {u.lastLoginAt ? formatLastLogin(u.lastLoginAt) : 'Belum pernah login'}
                   </td>
-                  <td className="px-5 py-4 text-right">
-                    <div className="flex items-center justify-end gap-2">
-                      <button
-                        type="button"
-                        onClick={() => toggleStatus(u.id)}
-                        className={`rounded-control px-2.5 py-1 text-xs font-bold transition-colors cursor-pointer ${
-                          u.isActive
-                            ? 'border border-line text-muted hover:border-danger hover:text-danger'
-                            : 'border border-primary text-primary hover:bg-primary-soft'
-                        }`}
-                      >
+                  <td className="w-full lg:w-auto lg:px-5 lg:py-4">
+                    <div className="flex flex-wrap items-center gap-2 whitespace-nowrap lg:justify-end">
+                      <Button variant="secondary" disabled={toggle.isPending} onClick={() => toggle.mutate(u)}>
                         {u.isActive ? 'Nonaktifkan' : 'Aktifkan'}
-                      </button>
-                      <StaffPinButton userId={u.id} userName={u.name} />
-                      <button
-                        type="button"
-                        onClick={() => handleDelete(u.id)}
-                        aria-label={`Hapus ${u.name}`}
-                        className="rounded-control p-1 text-muted transition-colors hover:text-danger cursor-pointer"
-                      >
-                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                          <path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
-                        </svg>
-                      </button>
+                      </Button>
+                      <StaffPinButton
+                        userId={u.id}
+                        userName={u.name}
+                        onSaved={() => setNotice({ tone: 'success', text: `PIN absensi ${u.name} diperbarui.` })}
+                      />
+                      <Button variant="secondary" onClick={() => setResetting(u)}>
+                        Reset Password
+                      </Button>
+                      <Button variant="danger-ghost" aria-label={`Hapus ${u.name}`} onClick={() => setDeleting(u)}>
+                        Hapus
+                      </Button>
                     </div>
                   </td>
                 </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-      </Card>
-
-      <StaffAttendanceCard />
-
-      {/* Modal Tambah Staf */}
-      {showModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="w-full max-w-md rounded-sheet bg-surface p-6 shadow-xl">
-            <h3 className="text-lg font-extrabold text-ink">Tambah Staf Baru</h3>
-            <p className="mt-0.5 text-xs text-muted">
-              Buat kredensial kasir atau admin untuk mengakses dashboard Matwona.
-            </p>
-
-            {errorMsg && (
-              <div className="mt-3 rounded-control bg-rose-50 border border-rose-200 p-2.5 text-xs font-bold text-rose-700">
-                {errorMsg}
-              </div>
-            )}
-
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                void handleAddStaff();
-              }}
-              className="mt-4 flex flex-col gap-3"
-            >
-              <div>
-                <label className="text-xs font-bold text-muted">Nama Lengkap</label>
-                <input
-                  type="text"
-                  required
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="Contoh: Siti Rahmawati"
-                  className="mt-1 w-full rounded-control border border-line-strong bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="text-xs font-bold text-muted">Email Login</label>
-                <input
-                  type="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="kasir@matwona.local"
-                  className="mt-1 w-full rounded-control border border-line-strong bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="text-xs font-bold text-muted">Password (Opsional)</label>
-                <input
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Kosongkan untuk default: Kasir123!"
-                  className="mt-1 w-full rounded-control border border-line-strong bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="text-xs font-bold text-muted">Peran / Hak Akses</label>
-                <select
-                  value={role}
-                  onChange={(e) => setRole(e.target.value as 'ADMIN' | 'CASHIER')}
-                  className="mt-1 w-full rounded-control border border-line-strong bg-surface px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none"
-                >
-                  <option value="CASHIER">Kasir (Akses Pesanan & Pembayaran)</option>
-                  <option value="ADMIN">Administrator (Akses Lengkap & Analitik)</option>
-                </select>
-              </div>
-
-              <div className="mt-4 flex items-center justify-end gap-2">
-                <Button
-                  type="button"
-                  variant="secondary"
-                  onClick={() => setShowModal(false)}
-                >
-                  Batal
-                </Button>
-                <Button type="submit" disabled={saving}>
-                  {saving ? 'Menyimpan...' : 'Simpan Akun Staf'}
-                </Button>
-              </div>
-            </form>
-          </div>
-        </div>
+              ))}
+            </tbody>
+          </table>
+        </Card>
       )}
+
+      <StaffAttendanceCard staff={staff} />
+
+      {adding && (
+        <AddStaffSheet
+          onClose={() => setAdding(false)}
+          onCreated={(name) => {
+            setAdding(false);
+            setNotice({ tone: 'success', text: `Akun ${name} dibuat.` });
+            reload();
+          }}
+        />
+      )}
+      {resetting && (
+        <ResetPasswordSheet
+          user={resetting}
+          onClose={() => setResetting(null)}
+          onDone={() => {
+            setNotice({ tone: 'success', text: `Password ${resetting.name} diperbarui.` });
+            setResetting(null);
+          }}
+        />
+      )}
+      <ConfirmSheet
+        open={deleting !== null}
+        title={`Hapus akun ${deleting?.name ?? ''}?`}
+        confirmLabel="Hapus Akun"
+        busy={remove.isPending}
+        error={remove.isError ? errorText(remove.error, 'Gagal menghapus staf.') : null}
+        onConfirm={() => deleting && remove.mutate(deleting)}
+        onClose={() => {
+          setDeleting(null);
+          remove.reset();
+        }}
+      >
+        <p className="text-sm">Akun yang dihapus tidak bisa dikembalikan. Untuk menghentikan akses sementara, pakai Nonaktifkan.</p>
+      </ConfirmSheet>
     </div>
   );
 }

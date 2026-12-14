@@ -47,8 +47,18 @@ describe('RealtimeAuthService — handshake (PRD 2.2.4, 2.2.5)', () => {
 
   it('staf dengan auth.token (klien non-browser) juga diterima', async () => {
     const { service, auth } = authSetup();
-    await service.authorize({ headers: {}, auth: { token: 'bearer-tok' } });
+    const rooms = await service.authorize({ headers: {}, auth: { token: 'bearer-tok' } });
     expect(auth.verifyAccessToken).toHaveBeenCalledWith('bearer-tok');
+    expect(rooms).toEqual(['outlet:outlet-1:cashier']);
+  });
+
+  it('agen cetak lokal (clientType=print-agent) bergabung ke room kasir dan room print-agent (#139)', async () => {
+    const { service } = authSetup();
+    const rooms = await service.authorize({
+      headers: {},
+      auth: { token: 'agent-tok', clientType: 'print-agent' },
+    });
+    expect(rooms).toEqual(['outlet:outlet-1:cashier', 'outlet:outlet-1:print-agent']);
   });
 
   it('token staf tidak valid → UNAUTHORIZED', async () => {
@@ -145,5 +155,20 @@ describe('RealtimeService — event (FR-007, FR-008)', () => {
       throw new Error('boom');
     });
     expect(() => realtime.orderUpdated('outlet-1', order)).not.toThrow();
+  });
+
+  it('countPrintAgents menghitung jumlah socket pada room print-agent outlet (#139)', async () => {
+    expect(await new RealtimeService().countPrintAgents('outlet-1')).toBe(0);
+
+    const fetchSockets = vi.fn().mockResolvedValue([{ id: 's1' }, { id: 's2' }]);
+    const server = {
+      to: vi.fn(),
+      in: vi.fn().mockReturnValue({ fetchSockets }),
+    };
+    const realtime = new RealtimeService();
+    realtime.attach(server as unknown as Namespace);
+
+    expect(await realtime.countPrintAgents('outlet-1')).toBe(2);
+    expect(server.in).toHaveBeenCalledWith('outlet:outlet-1:print-agent');
   });
 });

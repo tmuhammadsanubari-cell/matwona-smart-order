@@ -172,6 +172,8 @@ export interface SplitPrintTicket {
     categoryName: string;
   }>;
   plainText: string;
+  /** Peringatan opsional, mis. bila item dialihkan dari stasiun printer yang sedang nonaktif (#139). */
+  warning?: string;
 }
 
 export interface PrintStationResult {
