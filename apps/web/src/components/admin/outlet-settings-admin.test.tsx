@@ -43,6 +43,17 @@ const patches = () => fetchMock.mock.calls.filter((c) => c[1]?.method === 'PATCH
 const save = () => fireEvent.click(screen.getByRole('button', { name: 'Simpan Pengaturan Outlet' }));
 
 describe('Pengaturan outlet (FR-024, FR-026, FR-028)', () => {
+  it.each([false, true])('QRIS tersimpan %s tidak ditawarkan sebagai toggle dan tidak ikut tersimpan ulang', async (qrisEnabled) => {
+    fetchMock.mockImplementation(async () => ({ ...structuredClone(settings), qrisEnabled }));
+    renderWith(<OutletSettingsAdmin />);
+    expect(await screen.findByText('Pembayaran di Kasir')).toBeTruthy();
+    expect(screen.queryByRole('switch', { name: 'Aktifkan Pembayaran QRIS' })).toBeNull();
+    expect(screen.queryByText('QRIS Aktif')).toBeNull();
+    save();
+    await waitFor(() => expect(patches()).toHaveLength(1));
+    expect(patches()[0]).not.toHaveProperty('qrisEnabled');
+  });
+
   it('isian yang belum disimpan bertahan saat data diambil ulang', async () => {
     const client = renderWith(<OutletSettingsAdmin />);
     const chatId = await screen.findByLabelText<HTMLInputElement>('Telegram Chat ID');

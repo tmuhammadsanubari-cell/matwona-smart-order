@@ -7,6 +7,8 @@ Prioritas: 🔴 Must · 🟡 Should · 🟢 Could
 
 ## Progres FE1 — 12 Desember 2026
 
+**Tindak lanjut 14 Desember:** [QA retest kedua](qa/2026-12-14-qa-retest-followup.md) menyatakan alur QRIS/pager dan sumber rekomendasi lolos pada data lokal. Temuan N1 di pengaturan outlet sudah diperbaiki di branch `fajri`: toggle QRIS disembunyikan dan penyimpanan pengaturan lain tidak mengubah nilai QRIS server. Perbaikan BE untuk N2 dari `irham` (`4c632a1`) sudah digabung. Keduanya menunggu retest staging.
+
 Branch kerja FE1 disatukan ke `fajri`, mencakup seluruh ujung branch remote saat pemeriksaan 12 Desember: `main` (`740c554`), BE `irham` (`4cfd157`), FE2 (`a9bf3ea`), dan AI `dika` (`d6915a0`). Riwayat `feat/fajri-fe1-backlog` tetap termuat. [Laporan pemeriksaan FE1](qa/2026-12-12-fe1-regression.md) menjadi acuan terbaru untuk QA A4, F4, dan penghentian sementara QRIS checkout atas arahan PM. Deployment ditangani backend sesuai arahan Fajri.
 
 - QA A4: event impression/click/add memakai `source` tiap item dari API; perubahan AI sudah diintegrasikan dan dilengkapi tes regresi.

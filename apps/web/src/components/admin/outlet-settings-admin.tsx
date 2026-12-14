@@ -70,7 +70,6 @@ function OutletSettingsForm({ initial }: { initial: OutletSettingsDto }) {
   const queryClient = useQueryClient();
   const categoriesQuery = useCategories();
 
-  const [qrisEnabled, setQrisEnabled] = useState(initial.qrisEnabled);
   const [serviceMode, setServiceMode] = useState<ServiceMode>(initial.serviceMode);
   const [stockReminderHours, setStockReminderHours] = useState<number[]>(initial.stockReminderHours);
   const [printerStations, setPrinterStations] = useState<StationRow[]>(() => toRows(initial.printerStations));
@@ -199,7 +198,6 @@ function OutletSettingsForm({ initial }: { initial: OutletSettingsDto }) {
     }));
 
     const payload: OutletSettingsUpdateInput = {
-      qrisEnabled,
       serviceMode,
       stockReminderHours,
       telegramChatId: telegramChatId.trim() || null,
@@ -234,33 +232,21 @@ function OutletSettingsForm({ initial }: { initial: OutletSettingsDto }) {
 
   return (
     <div className="flex flex-col gap-5 pb-10">
-      {/* 1. Mode Layanan & QRIS */}
+      {/* 1. Mode layanan; pengaturan QRIS disimpan di server selama checkout dinonaktifkan. */}
       <Card>
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="max-w-xl">
             <h2 className="text-base font-extrabold text-ink">Pembayaran & Alur Layanan</h2>
             <p className="mt-1 text-xs text-muted">
-              Atur apakah pelanggan dapat langsung membayar via QRIS online atau wajib ke kasir (misal untuk pengambilan pager di Matwona).
+              Pelanggan membayar di kasir. Atur cara pesanan diserahkan kepada pelanggan.
             </p>
           </div>
-          <Badge tone={qrisEnabled ? 'success' : 'warning'}>
-            {qrisEnabled ? 'QRIS Aktif' : 'Kasir / Pager Saja'}
-          </Badge>
+          <Badge tone="warning">Pembayaran di Kasir</Badge>
         </div>
 
         <div className="mt-4 space-y-4">
-          <div className="flex items-center justify-between gap-4 rounded-card border border-line bg-cream/60 p-3.5">
-            <div>
-              <p className="text-sm font-bold text-ink">Aktifkan Pembayaran QRIS Online (Midtrans)</p>
-              <p className="text-xs text-muted">
-                Nonaktifkan jika kasir harus menerima pembayaran dan menyerahkan pager langsung di meja kasir.
-              </p>
-            </div>
-            <Switch
-              checked={qrisEnabled}
-              onChange={setQrisEnabled}
-              aria-label="Aktifkan Pembayaran QRIS"
-            />
+          <div role="status" className="rounded-card border border-line bg-cream/60 p-3.5 text-sm text-ink">
+            Pembayaran QRIS online sementara dinonaktifkan di checkout. Pengaturan QRIS yang tersimpan tidak berubah saat halaman ini disimpan.
           </div>
 
           <div>
