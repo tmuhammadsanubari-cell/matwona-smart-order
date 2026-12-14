@@ -297,6 +297,8 @@ function describeChange(change: Exclude<PosSyncChange, { field: 'price' }>): str
   switch (change.field) {
     case 'name':
       return `Nama: ${change.from} → ${change.to}`;
+    case 'category':
+      return `Kategori: ${change.from} → ${change.to}`;
     case 'stock':
       return `Stok: ${change.from ?? 'tanpa batas'} → ${change.to ?? 'tanpa batas'}`;
     case 'availability':
