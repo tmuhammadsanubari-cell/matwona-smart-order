@@ -4,6 +4,7 @@ export interface SizeOption {
   sku: string;
   label: string;
   price: number;
+  imageUrl?: string;
 }
 
 /** One landing-menu row: a dish with one or more portion sizes. */
@@ -13,6 +14,7 @@ export interface LandingEntry {
   description: string;
   imageUrl?: string;
   spicy: boolean;
+  spiceLevel?: string;
   sizes: SizeOption[];
   /** Lowest price across sizes, shown on the collapsed row. */
   minPrice: number;
@@ -53,11 +55,17 @@ export function groupBySize(items: CatalogItem[]): LandingEntry[] {
     const existing = size ? byBase.get(base.toLowerCase()) : undefined;
 
     if (existing && size) {
-      existing.sizes.push({ sku: item.sku, label: size, price: item.price });
+      existing.sizes.push({
+        sku: item.sku,
+        label: size,
+        price: item.price,
+        ...(item.imageUrl ? { imageUrl: item.imageUrl } : {}),
+      });
       existing.sizes.sort((a, b) => sizeRank(a.label) - sizeRank(b.label));
       existing.minPrice = Math.min(existing.minPrice, item.price);
       existing.spicy ||= Boolean(item.spicy);
       if (!existing.imageUrl && item.imageUrl) existing.imageUrl = item.imageUrl;
+      if (!existing.spiceLevel && item.spiceLevel) existing.spiceLevel = item.spiceLevel;
       continue;
     }
 
@@ -67,7 +75,15 @@ export function groupBySize(items: CatalogItem[]): LandingEntry[] {
       description: size ? neutralDescription(item.description) : item.description,
       ...(item.imageUrl ? { imageUrl: item.imageUrl } : {}),
       spicy: Boolean(item.spicy),
-      sizes: [{ sku: item.sku, label: size ?? '', price: item.price }],
+      ...(item.spiceLevel ? { spiceLevel: item.spiceLevel } : {}),
+      sizes: [
+        {
+          sku: item.sku,
+          label: size ?? '',
+          price: item.price,
+          ...(item.imageUrl ? { imageUrl: item.imageUrl } : {}),
+        },
+      ],
       minPrice: item.price,
     };
     entries.push(entry);
