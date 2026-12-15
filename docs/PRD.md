@@ -408,7 +408,7 @@ Fitur 14–19 ditambahkan dari diskusi mitra 24 Nov 2026 (`docs/notulen/`). "Seb
 
 #### 2.2.9 Landing Page
 
-**Deskripsi:** Halaman publik di root domain: hero dengan logo & tagline ("Two worlds. One table. Simply, makan."), cerita brand (Ma-Two-Na: tuna & ayam kampung), daftar menu read-only per kategori, promo aktif, lokasi (embed Google Maps + alamat + jam buka), dan tautan media sosial/WhatsApp.
+**Deskripsi:** Halaman publik di root domain: hero dengan logo & tagline ("Two worlds. One table. Simply, makan."), promo aktif, ringkasan menu favorit, cara pesan di outlet, cerita brand (Ma-Two-Na: tuna & ayam kampung), pertanyaan umum, lokasi (embed Google Maps + alamat + jam buka), dan tautan Instagram/WhatsApp. Daftar menu read-only lengkap (pencarian, kategori, detail) ada di halaman `/menu`.
 
 **User Stories:**
 - Sebagai calon pelanggan, saya ingin melihat menu dan harga sebelum datang, agar bisa merencanakan kunjungan.
@@ -420,7 +420,7 @@ Fitur 14–19 ditambahkan dari diskusi mitra 24 Nov 2026 (`docs/notulen/`). "Seb
 - [ ] Skor Lighthouse SEO ≥ 90 dan Accessibility ≥ 90.
 - [ ] Menu landing memakai data yang sama dengan menu digital (tidak ada input ganda).
 - [ ] Hanya promo dengan periode aktif yang tampil.
-- [ ] Landing page tidak memiliki tombol pesan online (pemesanan hanya via QR di meja); tersedia CTA "Lihat Lokasi" dan "Hubungi via WhatsApp".
+- [ ] Landing page tidak memiliki tombol pesan online (pemesanan hanya via QR di meja); tersedia CTA lokasi ("Rute ke warung"/"Buka Google Maps") dan "Chat WhatsApp".
 - [ ] Desain mengikuti brand guideline (lihat 4.9).
 
 ---

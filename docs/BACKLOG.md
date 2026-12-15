@@ -23,7 +23,7 @@ Implementasi ada di [PR #125](https://github.com/tmuhammadsanubari-cell/matwona-
 | --- | --- | --- |
 | Review | S2-03, S3-04, S3-12 | Implementasi QRIS gagal/pilih ulang metode, UI dan event rekomendasi, serta verifikasi varian pada 360 px; menunggu review Rizki dan QA staging. |
 | Review | FE1-01 `payment.updated`, FE1-02 diskon keranjang/checkout | Alur realtime teruji; pratinjau harga dari server teruji. Menunggu review Rizki dan QA transaksi di staging. |
-| In Progress | S2-06 | ISR 5 menit, menu dan promo publik, metadata dan schema Restaurant. Lighthouse build produksi lokal profil mobile: Performance 87, Accessibility 100, SEO 100. Menunggu URL produksi untuk verifikasi canonical/Open Graph dan QA staging; LCP lokal 3,9 detik masih di atas target NFR-001. |
+| In Progress | S2-06 | ISR 5 menit, menu dan promo publik, metadata dan schema Restaurant. Lighthouse build produksi lokal profil mobile: Performance 87, Accessibility 100, SEO 100. Menunggu URL produksi untuk verifikasi canonical/Open Graph dan QA staging; LCP lokal 3,9 detik masih di atas target NFR-001. Desain ulang (15 Des 2026): beranda baru + halaman `/menu`; Lighthouse lokal mobile beranda Performance 73–82 (versi sebelumnya 60–69 di mesin yang sama), `/menu` 92, Accessibility & SEO 100. |
 | In Progress | S4-07 | [Aset visual FE1](design/POSTER-VIDEO-ASSETS.md) sudah diserahkan; QA menyusun poster/video dan merekam produk. |
 | Backlog | R-03 | Exhibition menunggu materi final dan kesiapan booth/demo seluruh tim. |
 

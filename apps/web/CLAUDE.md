@@ -32,6 +32,7 @@ Baca `CLAUDE.md` root dan `docs/design/BRAND.md` dulu.
 - Dashboard kasir `/cashier` (S1-10) di `src/components/cashier`: `useCashierOrders` (GET /orders + socket room kasir; event memperbarui cache tampilan "hari ini", filter lain diambil ulang; refetch saat reconnect; polling 15 dtk saat putus), `useOrderAction`, `OrderCard` (tombol dari `allowedNextStatuses`/`canMarkPaid` server), `CancelOrderSheet`. Logika kolom/WIB di `src/lib/cashier-board.ts`, bunyi di `src/lib/notification-sound.ts` (Web Audio, aktif setelah interaksi pertama).
 - Uji di HP tanpa ubah `.env`: `resolveDevUrl` (`src/lib/dev-url.ts`) mengganti host localhost di URL API/socket dengan host halaman saat `next dev`; pasangannya CORS LAN di `apps/api/src/common/cors.ts`.
 - Halaman placeholder untuk rute lain (status pesanan, kasir, admin, landing)
+- Halaman publik (FR-012): `/` dan `/menu` di `app/(landing)`, komponen di `src/components/landing`. Data menu lewat `MenuDataProvider` (API publik, cadangan `MATWONA_CATALOG`); penyajian (gabung ukuran & Non-Spicy, label pedas, best recommend) di `src/lib/landing-menu.ts`; alamat, jam, dan tautan outlet di `src/lib/outlet-info.ts`. Jangan beri header cache panjang ke `/menu` (hanya `/menu/:path+` untuk foto).
 
 ## Konvensi
 

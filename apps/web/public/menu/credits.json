@@ -140,5 +140,14 @@
         "reason": "Sourdough Tuna Melt belum ada dalam katalog; harga belum diberikan."
       }
     ]
+  },
+  "spice_icons": "flame-1.webp dan flame-2.webp dipotong dari lembar tuna dan bakmie mitra, latar foto dibuang.",
+  "updated_sheets": {
+    "received": "2026-12-15",
+    "files": [
+      "menu-bakmie-v2.webp",
+      "menu-minuman-v2.webp"
+    ],
+    "note": "Lembar pengganti dari pemilik proyek; dikonversi ke WebP tanpa pemotongan."
   }
 }

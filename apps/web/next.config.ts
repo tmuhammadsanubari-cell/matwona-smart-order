@@ -31,7 +31,8 @@ const nextConfig: NextConfig = {
       { source: '/m/:path*', headers: NOINDEX_HEADER },
       // Cache jangka panjang untuk aset statis publik (mendukung Core Web Vitals).
       { source: '/icons/:path*', headers: STATIC_ASSET_CACHE },
-      { source: '/menu/:path*', headers: STATIC_ASSET_CACHE },
+      // `:path+` (bukan `*`): halaman /menu sendiri tidak boleh ikut di-cache setahun, hanya fotonya.
+      { source: '/menu/:path+', headers: STATIC_ASSET_CACHE },
       { source: '/assets/:path*', headers: STATIC_ASSET_CACHE },
       { source: '/brand/:path*', headers: STATIC_ASSET_CACHE },
     ];

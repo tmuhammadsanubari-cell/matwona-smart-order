@@ -14,13 +14,15 @@ export interface BottomSheetProps {
   /** Area bawah yang selalu terlihat, mis. total & tombol "Pesan Sekarang" (PRD 4.9). */
   footer?: ReactNode;
   className?: string;
+  /** Latar panel; `cream` untuk halaman publik. */
+  tone?: 'surface' | 'cream';
 }
 
 /**
  * Panel dari bawah layar (keranjang, detail item, catatan). Modal: Escape / klik latar menutup,
  * scroll halaman dikunci, fokus dijaga di dalam panel lalu dikembalikan ke pemicu saat ditutup.
  */
-export function BottomSheet({ open, onClose, title, children, footer, className }: BottomSheetProps) {
+export function BottomSheet({ open, onClose, title, children, footer, className, tone = 'surface' }: BottomSheetProps) {
   const titleId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
@@ -82,7 +84,8 @@ export function BottomSheet({ open, onClose, title, children, footer, className 
         aria-labelledby={titleId}
         tabIndex={-1}
         className={cx(
-          'relative flex max-h-[85dvh] w-full max-w-md flex-col rounded-t-sheet bg-surface shadow-xl',
+          'relative flex max-h-[85dvh] w-full max-w-md flex-col rounded-t-sheet shadow-xl',
+          tone === 'cream' ? 'bg-cream' : 'bg-surface',
           'motion-safe:animate-[sheet-up_200ms_ease-out] focus:outline-none',
           className,
         )}

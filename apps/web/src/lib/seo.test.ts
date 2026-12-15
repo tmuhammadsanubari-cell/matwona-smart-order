@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import nextConfig from '../../next.config';
 import robots from '@/app/robots';
 import sitemap from '@/app/sitemap';
 import {
@@ -27,10 +28,17 @@ describe('SEO helpers & crawl routes', () => {
     expect(cfg.sitemap).toMatch(/\/sitemap\.xml$/);
   });
 
-  it('sitemap.ts exposes canonical homepage with priority 1', () => {
+  it('sitemap.ts exposes the homepage and the menu page', () => {
     const entries = sitemap();
-    expect(entries).toHaveLength(1);
+    expect(entries).toHaveLength(2);
     expect(entries[0]).toMatchObject({ url: expect.stringMatching(/^https?:\/\/.+\/$/), priority: 1 });
+    expect(entries[1]).toMatchObject({ url: expect.stringMatching(/\/menu$/) });
+  });
+
+  it('caches menu photos for a year but never the /menu page itself', async () => {
+    const sources = (await nextConfig.headers!()).map((rule) => rule.source);
+    expect(sources).toContain('/menu/:path+');
+    expect(sources).not.toContain('/menu/:path*');
   });
 
   it('buildRestaurantJsonLd includes full menu catalog in IDR, opening hours, and map link', () => {
