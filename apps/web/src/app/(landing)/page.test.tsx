@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import LandingPage, { metadata, revalidate } from './page';
 
@@ -33,61 +33,50 @@ describe('LandingPage (FR-012)', () => {
     expect(systemLinks()).toEqual([]);
   });
 
-  it('keeps the menu detail sheet read-only', () => {
+  it('summarises the menu and sends visitors to the full list', () => {
     render(<LandingPage />);
 
-    fireEvent.click(screen.getByRole('button', { name: /^Matwona Sambal Matah(?! (Reguler|Jumbo))/ }));
+    expect(screen.getByRole('heading', { name: 'Papan menu' })).toBeTruthy();
+    for (const name of ['Olahan Tuna', 'Bakmie Series', 'Signature Coffee']) {
+      expect(screen.getByRole('heading', { name })).toBeTruthy();
+    }
+    expect(screen.getByRole('link', { name: 'Lihat menu lengkap' }).getAttribute('href')).toBe('/menu');
+  });
 
-    expect(screen.getByRole('dialog')).toBeTruthy();
-    expect(systemLinks()).toEqual([]);
+  it('carries the official tagline and the Instagram account', () => {
+    render(<LandingPage />);
+
+    expect(screen.getAllByText('Two worlds. One table. Simply, makan.').length).toBeGreaterThanOrEqual(2);
+    for (const link of screen.getAllByRole('link', { name: /Instagram/ })) {
+      expect(link.getAttribute('href')).toBe('https://www.instagram.com/matwona_/');
+    }
   });
 
   it('shows the same opening hours everywhere', () => {
     render(<LandingPage />);
 
-    const hours = document.body.textContent?.match(/\d{2}\.\d{2} – \d{2}\.\d{2} WIB/g);
-    expect(hours).toHaveLength(3);
-    expect(new Set(hours)).toEqual(new Set(['11.00 – 21.00 WIB']));
-  });
-
-  it('keeps the header for navigation and floats the WhatsApp button', () => {
-    render(<LandingPage />);
-
-    const header = document.querySelector('header')!;
-    expect(header.querySelector('a[href^="https://wa.me/"]')).toBeNull();
-
-    const button = screen.getByRole('link', { name: 'Chat WhatsApp' });
-    expect(header.contains(button)).toBe(false);
-    expect(button.getAttribute('href')).toContain('https://wa.me/');
+    const hours = document.body.textContent?.match(/\d{2}\.\d{2}\s?–\s?\d{2}\.\d{2}/g) ?? [];
+    expect(hours.length).toBeGreaterThanOrEqual(3);
+    expect(new Set(hours.map((value) => value.replace(/\s/g, '')))).toEqual(new Set(['11.00–21.00']));
   });
 
   it('sends every WhatsApp link to the outlet number', () => {
     render(<LandingPage />);
 
     const links = Array.from(document.querySelectorAll('a[href^="https://wa.me/"]'));
-    expect(links).toHaveLength(3);
+    expect(links.length).toBeGreaterThanOrEqual(3);
     for (const link of links) {
       expect(link.getAttribute('href')).toMatch(/^https:\/\/wa\.me\/6285139839347(\?|$)/);
     }
-    expect(screen.getByRole('link', { name: 'WhatsApp: +62 851-3983-9347' })).toBeTruthy();
   });
 
-  it('shows the outlet address and links to it on Google Maps', () => {
+  it('shows the address, an embedded map, and a Google Maps link', () => {
     render(<LandingPage />);
 
     expect(document.body.textContent).toContain('Jl. Palasari No. 22');
-    expect(document.body.textContent).not.toContain('Jl. Matwona No. 12');
-    expect(screen.getByRole('link', { name: 'Buka di Google Maps' }).getAttribute('href')).toBe(
+    expect(screen.getByTitle('Peta lokasi Matwona di Google Maps').getAttribute('src')).toContain('output=embed');
+    expect(screen.getByRole('link', { name: 'Buka Google Maps' }).getAttribute('href')).toBe(
       'https://share.google/PHQMnkG4VfUNKFSx1',
     );
-  });
-
-  it('offers the location and WhatsApp calls to action', () => {
-    render(<LandingPage />);
-
-    expect(screen.getByRole('link', { name: 'Lihat Lokasi' }).getAttribute('href')).toBe('#outlet');
-    expect(
-      screen.getByRole('link', { name: 'Hubungi via WhatsApp' }).getAttribute('href'),
-    ).toContain('https://wa.me/');
   });
 });

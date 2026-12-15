@@ -1,11 +1,16 @@
-import Link from 'next/link';
 import Image from 'next/image';
+import Link from 'next/link';
 import type { Metadata } from 'next';
+import { InstagramLink } from '@/components/landing/instagram-link';
+import { MenuBoard } from '@/components/landing/menu-board';
+import { MenuDataProvider } from '@/components/landing/menu-data';
+import { QuickBar } from '@/components/landing/quick-bar';
 import { Reveal } from '@/components/landing/reveal';
-import { WhatsappButton } from '@/components/landing/whatsapp-button';
-import { LandingMenu } from '@/components/menu/landing-menu';
+import { SiteFooter } from '@/components/landing/site-footer';
+import { SiteHeader } from '@/components/landing/site-header';
+import { StartingPrice } from '@/components/landing/starting-price';
 import { ActivePromos } from '@/components/menu/active-promos';
-import { Logo } from '@/components/ui';
+import { OUTLET } from '@/lib/outlet-info';
 import {
   buildFaqJsonLd,
   buildRestaurantJsonLd,
@@ -56,557 +61,197 @@ const restaurant = buildRestaurantJsonLd(siteUrl);
 const website = buildWebsiteJsonLd(siteUrl);
 const faqSchema = buildFaqJsonLd();
 
+const KITCHEN_STANDARDS = [
+  { title: 'Tuna segar di atas es', text: 'Dipotong setiap pagi dari pemasok ekspor.' },
+  { title: 'Panggangan arang', text: 'Aroma asap yang meresap ke serat daging.' },
+  { title: 'Sambal ulek dadakan', text: 'Matah serai dan dabu-dabu diracik tiap sesi.' },
+  { title: 'Telur barendo panas', text: 'Digoreng saat pesananmu masuk.' },
+];
+
+const ORDER_STEPS = [
+  { title: 'Scan QR di meja', text: 'Pilih menu dan ukuran langsung dari HP kamu.' },
+  { title: 'Bayar di kasir', text: 'Ambil pager sambil menunggu pesanan dimasak.' },
+  { title: 'Ambil saat pager bunyi', text: 'Pesananmu siap diambil di dapur terbuka.' },
+];
+
+const NAME_STORY = [
+  { word: 'Ma', text: 'Makan. Hangat dan akrab, seperti warung langganan dekat rumah.' },
+  { word: 'Two', text: 'Dua dunia: tuna dari laut dan ayam kampung dari darat, di satu meja.' },
+  { word: 'Twona', text: 'Olahan tuna untuk sehari-hari: segar, tinggi protein, harga terjangkau.' },
+];
+
+const KICKER = 'text-xs font-extrabold tracking-widest md:text-sm';
+const HEADING = 'font-hand text-5xl md:text-6xl';
+const SECTION = 'mx-auto max-w-6xl scroll-mt-4 px-5 py-14 sm:px-6 md:py-20';
+
 export default function LandingPage() {
   return (
     <div
       data-type="place"
       data-site-kind="place"
       data-page-kind="place"
-      className="min-h-screen bg-[#FFFFCA] text-[#1F2A24] antialiased selection:bg-[#106F4D] selection:text-[#FFFFCA]"
+      className="flex min-h-screen flex-col bg-cream text-primary antialiased selection:bg-primary selection:text-cream"
     >
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(restaurant) }} />
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(website) }} />
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(faqSchema) }} />
-      {/* Sticky Editorial Header */}
-      <header className="sticky top-0 z-40 border-b border-[#106F4D]/15 bg-[#FFFFCA]/95 backdrop-blur-md">
-        <div className="mx-auto flex h-18 max-w-6xl items-center justify-between gap-6 px-4 sm:px-6">
-          <Link
-            href="/"
-            aria-label="Beranda Matwona"
-            className="inline-flex min-h-11 items-center transition hover:opacity-85"
-          >
-            <Logo variant="green" width={145} priority />
-          </Link>
 
-          <nav className="hidden items-center gap-8 lg:flex">
-            <a
-              href="#menu"
-              className="text-sm font-bold text-[#1F2A24] transition hover:text-[#106F4D]"
-            >
-              Daftar Menu
-            </a>
-            <a
-              href="#outlet"
-              className="text-sm font-bold text-[#1F2A24] transition hover:text-[#106F4D]"
-            >
-              Kunjungi Outlet
-            </a>
-            <a
-              href="#cerita"
-              className="text-sm font-bold text-[#1F2A24] transition hover:text-[#106F4D]"
-            >
-              Cerita Ma-Two-Na
-            </a>
-            <a
-              href="#dapur"
-              className="text-sm font-bold text-[#1F2A24] transition hover:text-[#106F4D]"
-            >
-              Dapur Terbuka
-            </a>
-          </nav>
-        </div>
-        <nav
-          aria-label="Navigasi halaman"
-          className="flex gap-5 overflow-x-auto border-t border-primary/10 px-4 text-xs font-bold text-primary lg:hidden [scrollbar-width:none]"
-        >
-          <a
-            href="#menu"
-            className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center"
-          >
-            Daftar Menu
-          </a>
-          <a
-            href="#outlet"
-            className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center"
-          >
-            Outlet
-          </a>
-          <a
-            href="#cerita"
-            className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center"
-          >
-            Cerita Kami
-          </a>
-          <a
-            href="#dapur"
-            className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center"
-          >
-            Dapur Terbuka
-          </a>
-        </nav>
-      </header>
+      <SiteHeader />
 
       <main>
-
-      {/* Screen 1: Hero Editorial Restoran (Split 6/6 dengan Foto Asli) */}
-      <section className="mx-auto max-w-6xl px-4 pt-12 pb-12 sm:px-6 sm:pt-20 sm:pb-16">
-        <div className="grid grid-cols-1 items-center gap-10 lg:grid-cols-12 lg:gap-12">
-          {/* Kolom Kiri: Narasi Editorial */}
-          <div className="flex flex-col items-start gap-5 sm:gap-6 lg:col-span-7">
-            <span className="motion-safe:animate-[rise-in_600ms_ease-out_backwards] text-[11px] font-extrabold tracking-widest uppercase text-[#106F4D] sm:text-xs">
-              Dapur Olahan Tuna & Ayam Kampung · Bandung
-            </span>
-
-            <h1 className="motion-safe:animate-[rise-in_600ms_ease-out_100ms_backwards] text-3xl font-extrabold tracking-tight text-[#1F2A24] sm:text-5xl lg:text-6xl lg:leading-[1.12]">
-              Two worlds. One table.{' '}
-              <span className="block font-serif italic text-[#106F4D]">Simply, makan.</span>
-            </h1>
-
-            <p className="motion-safe:animate-[rise-in_600ms_ease-out_200ms_backwards] max-w-xl text-sm font-medium leading-relaxed text-[#5B6B62] sm:text-lg">
-              Spesialis olahan tuna segar kualitas ekspor dan ayam kampung gurih. Dimasak langsung
-              di dapur terbuka setiap hari — protein terpenuhi, rasa autentik, harga bersahabat.
-            </p>
-
-            <div className="motion-safe:animate-[rise-in_600ms_ease-out_300ms_backwards] flex w-full flex-col gap-3 pt-2 sm:w-auto sm:flex-row sm:items-center sm:gap-3.5">
-              <a
-                href="#menu"
-                className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-primary px-6 text-sm font-black text-cream shadow-md transition hover:bg-primary-hover active:scale-95 sm:w-auto"
-              >
-                <span>Lihat Buku Menu</span>
-                <span aria-hidden="true">↓</span>
-              </a>
-
-              <a
-                href="#outlet"
-                className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl border-2 border-primary bg-cream px-6 text-sm font-bold text-primary transition hover:bg-surface active:scale-95 sm:w-auto"
-              >
-                <span>Lihat Lokasi</span>
-              </a>
-            </div>
-
-            <div className="motion-safe:animate-[rise-in_600ms_ease-out_400ms_backwards] flex flex-wrap items-center gap-4 pt-1 text-xs font-bold text-[#5B6B62] sm:gap-6 sm:pt-3">
-              <div className="flex items-center gap-2">
-                <span className="inline-block size-2 rounded-full bg-[#106F4D]"></span>
-                <span>Mulai Rp 13.000 / porsi</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="inline-block size-2 rounded-full bg-[#106F4D]"></span>
-                <span>Buka 11.00 – 21.00 WIB</span>
+        <MenuDataProvider>
+          <section className="mx-auto flex max-w-6xl flex-col gap-8 px-5 pt-3 pb-10 sm:px-6 md:pt-10 md:pb-20 lg:flex-row lg:items-center lg:gap-14">
+            <div className="flex min-w-0 flex-col items-start gap-4 md:gap-6 lg:flex-[1.15]">
+              <p className={KICKER}>DAPUR TERBUKA · PALASARI 22, BANDUNG</p>
+              <h1 className="font-hand text-[54px] leading-none motion-safe:animate-[rise-in_600ms_ease-out_backwards] md:text-8xl xl:text-[108px]">
+                Simply, makan tuna.
+              </h1>
+              <p className="text-base font-extrabold md:text-xl">Two worlds. One table. Simply, makan.</p>
+              <p className="max-w-lg text-base leading-relaxed md:text-lg">
+                Tuna kualitas ekspor dan ayam kampung, dimasak dekat dengan orang yang memakannya. Rasa warung
+                langganan, harga sehari-hari.
+              </p>
+              {/* Di HP, Menu dan Rute sudah ada di bar bawah. */}
+              <div className="hidden flex-wrap gap-3 md:flex">
+                <Link href="/menu" className="inline-flex min-h-13 items-center rounded-full bg-primary px-6 font-extrabold text-cream hover:bg-primary-hover">
+                  Lihat menu lengkap
+                </Link>
+                <a href={OUTLET.mapsUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-13 items-center rounded-full border-2 border-primary px-6 font-extrabold">
+                  Rute ke warung
+                </a>
               </div>
             </div>
-          </div>
 
-          {/* Kolom Kanan: Frame Foto Asli Restoran Makanan (Taste Skill Frame) */}
-          <div className="motion-safe:animate-[grow-in_800ms_ease-out_backwards] lg:col-span-5">
-            <div className="group relative overflow-hidden rounded-3xl border-4 border-white bg-white p-3 shadow-xl">
-              <div className="relative aspect-4/3 w-full overflow-hidden rounded-2xl bg-[#EFEFD8]">
-                <Image
-                  src="/menu/tuna-matah-reguler-hero.webp"
-                  alt="Matwona Sambal Matah Reguler"
-                  fill
-                  sizes="(max-width: 1024px) 100vw, 40vw"
-                  priority
-                  className="object-contain object-center"
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-transparent" />
-                <div className="absolute bottom-4 left-4 right-4 flex items-end justify-between gap-3 text-white">
+            <div className="relative min-w-0 motion-safe:animate-[grow-in_800ms_ease-out_backwards] lg:flex-1 lg:p-3">
+              <div className="-rotate-2 overflow-hidden rounded-3xl border-7 border-primary md:border-10">
+                <div className="relative aspect-5/4 w-full bg-accent">
+                  <Image
+                    src="/menu/tuna-matah-reguler-hero.webp"
+                    alt="Matwona Sambal Matah Reguler"
+                    fill
+                    sizes="(max-width: 1024px) 100vw, 540px"
+                    priority
+                    className="object-cover"
+                  />
+                </div>
+              </div>
+              <StartingPrice />
+            </div>
+          </section>
+
+          {/* Teks putih di atas accent hanya lolos kontras sebagai teks besar (≥ 19px tebal). */}
+          <section aria-label="Info singkat" className="bg-accent py-5 text-surface">
+            <div className="mx-auto flex max-w-6xl flex-col gap-1.5 px-5 text-[19px] font-extrabold sm:px-6 md:flex-row md:flex-wrap md:justify-between md:gap-x-8">
+              <p>Buka tiap hari {OUTLET.hours}</p>
+              <p>{OUTLET.shortAddress}</p>
+              <p>Pesan lewat QR di meja</p>
+            </div>
+          </section>
+
+          <ActivePromos slug="matwona" />
+
+          <MenuBoard />
+        </MenuDataProvider>
+
+        <section id="pesan" className={SECTION}>
+          <p className={KICKER}>CARA PESAN DI OUTLET</p>
+          <h2 className={HEADING}>Duduk, scan, makan.</h2>
+          <ol className="mt-8 grid gap-4 md:grid-cols-3 md:gap-5">
+            {ORDER_STEPS.map((step, index) => (
+              <li key={step.title}>
+                <Reveal delay={index * 100} className="flex h-full gap-4 rounded-3xl border-3 border-primary bg-surface p-5 md:flex-col md:gap-2.5 md:p-6">
+                  <span aria-hidden="true" className="font-hand text-5xl leading-none text-accent md:text-6xl">
+                    {index + 1}
+                  </span>
                   <div>
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-[#FFFFCA]">
-                      Menu Pilihan Utama
-                    </span>
-                    <p className="text-base font-bold text-white">Matwona Sambal Matah Reguler</p>
+                    <h3 className="text-lg font-extrabold md:text-xl">{step.title}</h3>
+                    <p className="mt-1 text-[15px] leading-relaxed">{step.text}</p>
                   </div>
-                  <span className="shrink-0 whitespace-nowrap font-mono text-base font-black text-[#FFFFCA]">
-                    Rp 19.000
-                  </span>
-                </div>
-              </div>
+                </Reveal>
+              </li>
+            ))}
+          </ol>
+        </section>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 px-2 pt-3 pb-1 text-xs font-bold text-[#5B6B62]">
-                <span className="text-[#106F4D]">Laut + Darat di Satu Meja</span>
-                <span className="rounded bg-[#E1F2EA] px-2 py-0.5 text-[11px] text-[#106F4D]">
-                  100% Tuna Kualitas Ekspor
-                </span>
-              </div>
+        <section id="cerita" className="scroll-mt-4 bg-primary py-14 text-cream md:py-20">
+          <div className="mx-auto flex max-w-6xl flex-col gap-10 px-5 sm:px-6 lg:flex-row lg:gap-14">
+            <div className="flex min-w-0 flex-1 flex-col gap-5">
+              <p className={KICKER}>CERITA NAMA KAMI</p>
+              <h2 className={HEADING}>Kenapa Ma-Two-Na?</h2>
+              <dl className="flex flex-col gap-4">
+                {NAME_STORY.map((part) => (
+                  <div key={part.word} className="flex items-baseline gap-4">
+                    <dt className="w-24 shrink-0 font-hand text-3xl md:w-30 md:text-4xl">{part.word}</dt>
+                    <dd className="text-[15px] leading-relaxed md:text-[17px]">{part.text}</dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
+            <div className="grid min-w-0 flex-1 grid-cols-2 gap-3 md:gap-3.5">
+              {KITCHEN_STANDARDS.map((standard) => (
+                <div key={standard.title} className="rounded-2xl bg-cream p-4 text-primary md:p-5">
+                  <h3 className="text-base font-extrabold md:text-lg">{standard.title}</h3>
+                  <p className="mt-1 text-sm leading-relaxed">{standard.text}</p>
+                </div>
+              ))}
             </div>
           </div>
-        </div>
-      </section>
+        </section>
 
-      <LandingMenu />
-      <ActivePromos slug="matwona" />
+        <section id="faq" className={SECTION}>
+          <p className={KICKER}>INFORMASI PENGUNJUNG</p>
+          <h2 className={HEADING}>Pertanyaan Umum</h2>
+          <div className="mt-8 flex max-w-3xl flex-col gap-3">
+            {MATWONA_FAQS.map((faq) => (
+              <details key={faq.question} className="group rounded-2xl border-3 border-primary bg-surface px-5">
+                <summary className="flex min-h-14 cursor-pointer list-none items-center justify-between gap-4 py-3 text-base font-extrabold">
+                  <span>{faq.question}</span>
+                  <span aria-hidden="true" className="shrink-0 text-2xl leading-none transition-transform group-open:rotate-45">
+                    +
+                  </span>
+                </summary>
+                <p className="border-t-2 border-primary/20 py-3 text-[15px] leading-relaxed">{faq.answer}</p>
+              </details>
+            ))}
+          </div>
+        </section>
 
-      {/* Screen 3: Kunjungi Outlet & Jam Buka (Mengalir Mulus Tanpa Border Potong) */}
-      <section
-        id="outlet"
-        data-place="visit"
-        className="scroll-mt-36 mx-auto max-w-6xl px-4 pb-20 sm:px-6 sm:pb-28"
-      >
-        <div className="grid grid-cols-1 items-center gap-12 lg:grid-cols-12 lg:gap-12">
-          {/* Kiri: Detail Kunjungan */}
-          <Reveal className="flex flex-col gap-6 lg:col-span-6">
-            <div>
-              <span className="text-xs font-black tracking-widest uppercase text-[#106F4D]">
-                Kunjungi Outlet
-              </span>
-              <h2 className="mt-1 text-3xl font-extrabold text-[#1F2A24] sm:text-4xl">
-                Mampir ke Matwona Bandung
-              </h2>
-            </div>
-
-            <p className="text-base font-medium leading-relaxed text-[#5B6B62]">
-              Suasana santap hangat dan akrab. Dapur terbuka kami memasak olahan tuna panas yang
-              siap kamu ambil sendiri, lengkap dengan aroma sambal ulek serai dan telur barendo
-              krispi keemasan.
+        <section id="lokasi" data-place="visit" className="mx-auto flex max-w-6xl scroll-mt-4 flex-col gap-8 px-5 pb-14 sm:px-6 md:pb-20 lg:flex-row lg:gap-12">
+          <div className="flex min-w-0 flex-1 flex-col gap-4">
+            <p className={KICKER}>MAMPIR KE WARUNG</p>
+            <h2 className={HEADING}>Mampir, yuk.</h2>
+            <p className="text-base leading-relaxed md:text-lg">{OUTLET.address}. Cari papan hijau bertulisan Matwona.</p>
+            <p className="flex justify-between border-y-2 border-primary/25 py-3.5 text-[17px]">
+              <span>Senin – Minggu</span>
+              <strong>{OUTLET.hours} WIB</strong>
             </p>
-
-            <div className="rounded-2xl border-2 border-[#106F4D]/20 bg-white p-6 shadow-xs">
-              <div className="flex items-start gap-4">
-                <div className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-[#106F4D] text-[#FFFFCA]">
-                  <svg
-                    width="22"
-                    height="22"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2.5"
-                    aria-hidden="true"
-                  >
-                    <path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z" />
-                    <circle cx="12" cy="9.5" r="2.5" />
-                  </svg>
-                </div>
-                <div>
-                  <p className="text-lg font-bold text-[#1F2A24]">Jl. Palasari No. 22, Bandung</p>
-                  <p className="mt-0.5 text-xs text-[#5B6B62]">
-                    Malabar, Kec. Lengkong, Kota Bandung, Jawa Barat 40262
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            <div className="divide-y divide-[#E2E7D8] rounded-2xl border border-[#E2E7D8] bg-white px-5 text-sm shadow-xs">
-              <div className="flex items-center justify-between py-3.5">
-                <span className="font-semibold text-[#5B6B62]">Senin – Minggu</span>
-                <span className="font-mono font-bold text-[#1F2A24]">11.00 – 21.00 WIB</span>
-              </div>
-            </div>
-
-            <div className="flex flex-col gap-3 pt-2 sm:flex-row">
-              <a
-                href="https://share.google/PHQMnkG4VfUNKFSx1"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex h-12 min-h-12 flex-1 items-center justify-center gap-2 rounded-xl bg-[#106F4D] px-5 text-xs font-black text-white shadow-sm transition hover:bg-[#0B5A3E] active:scale-95"
-              >
-                <svg
-                  width="16"
-                  height="16"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2.5"
-                  aria-hidden="true"
-                >
-                  <path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z" />
-                  <circle cx="12" cy="9.5" r="2.5" />
-                </svg>
-                <span>Buka di Google Maps</span>
+            <div className="flex flex-wrap gap-3">
+              <a href={OUTLET.mapsUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-13 items-center rounded-full bg-primary px-6 font-extrabold text-cream hover:bg-primary-hover">
+                Buka Google Maps
               </a>
-              <a
-                href="https://wa.me/6285139839347?text=Halo%20Matwona%2C%20saya%20ingin%20tanya%20menu%20dan%20ketersediaan%20meja"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex h-12 min-h-12 flex-1 items-center justify-center gap-2 rounded-xl border-2 border-[#106F4D] bg-[#FFFFCA] px-5 text-xs font-bold text-[#106F4D] transition hover:bg-white active:scale-95"
-              >
-                <span>Hubungi via WhatsApp</span>
+              <a href={OUTLET.whatsappUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-13 items-center rounded-full border-2 border-primary px-6 font-extrabold">
+                Chat WhatsApp
               </a>
             </div>
-          </Reveal>
-
-          {/* Kanan: Foto Atmosfer Dapur Terbuka */}
-          <Reveal delay={150} className="lg:col-span-6">
-            <div className="group relative overflow-hidden rounded-3xl border-4 border-white bg-white p-3 shadow-xl">
-              <div className="relative aspect-4/3 w-full overflow-hidden rounded-2xl bg-[#EFEFD8]">
-                <Image
-                  src="/assets/img/photo-f106139598.webp"
-                  alt="Suasana Dapur Terbuka Matwona"
-                  fill
-                  sizes="(max-width: 1024px) 100vw, 50vw"
-                  className="object-cover transition-transform duration-500 ease-out group-hover:scale-105"
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent" />
-                <div className="absolute bottom-6 left-6 right-6 text-white">
-                  <span className="rounded-full bg-[#106F4D] px-3 py-1 text-xs font-black tracking-wider uppercase text-[#FFFFCA] shadow-sm">
-                    Dapur Terbuka
-                  </span>
-                  <h3 className="mt-2 text-2xl font-black text-white">
-                    Dimasak Segar di Dapur Terbuka
-                  </h3>
-                  <p className="mt-1 text-xs text-white/90">
-                    Tuna dipotong di atas es setiap pagi dan disajikan hangat, siap kamu ambil.
-                  </p>
-                </div>
-              </div>
-            </div>
-          </Reveal>
-        </div>
-      </section>
-
-      {/* Screen 4: Cerita Ma-Two-Na & 4 Pilar Dapur */}
-      <section id="cerita" className="scroll-mt-36 mx-auto max-w-6xl px-4 pb-20 sm:px-6 sm:pb-28">
-        <Reveal className="flex flex-col items-center gap-3 text-center">
-          <span className="text-xs font-black tracking-widest uppercase text-[#106F4D]">
-            Cerita Nama Kami
-          </span>
-          <h2 className="text-3xl font-extrabold text-[#1F2A24] sm:text-4xl">Kenapa Ma-Two-Na?</h2>
-          <p className="max-w-xl text-sm font-semibold leading-relaxed text-[#5B6B62]">
-            Tiga suku kata, satu komitmen menyajikan hidangan bermutu tinggi dengan kehangatan rumah
-            sendiri.
-          </p>
-        </Reveal>
-
-        <div className="mt-12 grid grid-cols-1 gap-6 md:grid-cols-3">
-          <Reveal>
-            <div className="h-full flex flex-col gap-4 rounded-3xl border-2 border-[#106F4D] bg-white p-7 shadow-sm transition hover:-translate-y-1 hover:shadow-lg">
-              <div className="flex size-14 items-center justify-center rounded-2xl bg-[#106F4D] font-mono text-2xl font-black text-[#FFFFCA] shadow-xs">
-                01
-              </div>
-              <div>
-                <h3 className="text-2xl font-black text-[#106F4D]">
-                  Ma <span className="text-[#1F2A24]">= Makan</span>
-                </h3>
-                <p className="mt-2 text-sm leading-relaxed text-[#5B6B62]">
-                  Tempat makan yang hangat, ramah, dan akrab. Seperti warung langganan dekat rumah
-                  yang selalu dirindukan.
-                </p>
-              </div>
-            </div>
-          </Reveal>
-
-          <Reveal delay={100}>
-            <div className="h-full flex flex-col gap-4 rounded-3xl border-2 border-[#106F4D] bg-white p-7 shadow-sm transition hover:-translate-y-1 hover:shadow-lg">
-              <div className="flex size-14 items-center justify-center rounded-2xl bg-[#106F4D] font-mono text-2xl font-black text-[#FFFFCA] shadow-xs">
-                02
-              </div>
-              <div>
-                <h3 className="text-2xl font-black text-[#106F4D]">
-                  Two <span className="text-[#1F2A24]">= Dua Dunia</span>
-                </h3>
-                <p className="mt-2 text-sm leading-relaxed text-[#5B6B62]">
-                  Tuna segar dari kedalaman laut dan ayam kampung dari bumi daratan, bertemu
-                  harmonis dalam satu meja sajian.
-                </p>
-              </div>
-            </div>
-          </Reveal>
-
-          <Reveal delay={200}>
-            <div className="h-full flex flex-col gap-4 rounded-3xl border-2 border-[#106F4D] bg-white p-7 shadow-sm transition hover:-translate-y-1 hover:shadow-lg">
-              <div className="flex size-14 items-center justify-center rounded-2xl bg-[#106F4D] font-mono text-2xl font-black text-[#FFFFCA] shadow-xs">
-                03
-              </div>
-              <div>
-                <h3 className="text-2xl font-black text-[#106F4D]">
-                  Twona <span className="text-[#1F2A24]">= Olahan Tuna</span>
-                </h3>
-                <p className="mt-2 text-sm leading-relaxed text-[#5B6B62]">
-                  Menjadikan olahan tuna pilihan sehari-hari: kualitas ekspor segar, gurih
-                  berprotein tinggi, dan harga terjangkau.
-                </p>
-              </div>
-            </div>
-          </Reveal>
-        </div>
-
-        {/* 4 Pilar Dapur Terbuka */}
-        <div id="dapur" className="scroll-mt-36 mt-16">
-          <Reveal className="flex flex-col gap-2 text-center">
-            <span className="text-xs font-black tracking-widest uppercase text-[#106F4D]">
-              Standar Dapur Kami
-            </span>
-            <h3 className="text-2xl font-black text-[#1F2A24] sm:text-3xl">
-              Empat Pilar Dapur Terbuka
-            </h3>
-          </Reveal>
-
-          <div className="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <Reveal>
-              <div className="h-full rounded-2xl border border-[#E2E7D8] bg-white p-5 shadow-xs">
-                <span className="rounded bg-[#106F4D] px-2 py-0.5 text-[10px] font-black uppercase text-[#FFFFCA]">
-                  Pilar 01
-                </span>
-                <h4 className="mt-2 text-base font-bold text-[#1F2A24]">Tuna Segar di Atas Es</h4>
-                <p className="mt-1 text-xs text-[#5B6B62]">
-                  Dipotong segar setiap pagi dari pemasok ekspor, nutrisi omega-3 tetap terjaga
-                  utuh.
-                </p>
-              </div>
-            </Reveal>
-
-            <Reveal delay={100}>
-              <div className="h-full rounded-2xl border border-[#E2E7D8] bg-white p-5 shadow-xs">
-                <span className="rounded bg-[#106F4D] px-2 py-0.5 text-[10px] font-black uppercase text-[#FFFFCA]">
-                  Pilar 02
-                </span>
-                <h4 className="mt-2 text-base font-bold text-[#1F2A24]">
-                  Panggangan Arang Tradisional
-                </h4>
-                <p className="mt-1 text-xs text-[#5B6B62]">
-                  Aroma asap arang alami memberikan sentuhan smoky gurih yang meresap ke serat
-                  daging.
-                </p>
-              </div>
-            </Reveal>
-
-            <Reveal delay={200}>
-              <div className="h-full rounded-2xl border border-[#E2E7D8] bg-white p-5 shadow-xs">
-                <span className="rounded bg-[#106F4D] px-2 py-0.5 text-[10px] font-black uppercase text-[#FFFFCA]">
-                  Pilar 03
-                </span>
-                <h4 className="mt-2 text-base font-bold text-[#1F2A24]">Sambal Ulek Dadakan</h4>
-                <p className="mt-1 text-xs text-[#5B6B62]">
-                  Sambal matah beraroma serai dan sambal dabu-dabu potongan tomat diracik dadakan
-                  setiap sesi.
-                </p>
-              </div>
-            </Reveal>
-
-            <Reveal delay={300}>
-              <div className="h-full rounded-2xl border border-[#E2E7D8] bg-white p-5 shadow-xs">
-                <span className="rounded bg-[#106F4D] px-2 py-0.5 text-[10px] font-black uppercase text-[#FFFFCA]">
-                  Pilar 04
-                </span>
-                <h4 className="mt-2 text-base font-bold text-[#1F2A24]">
-                  Telur Barendo Dadak Panas
-                </h4>
-                <p className="mt-1 text-xs text-[#5B6B62]">
-                  Digoreng dadakan saat pesanan masuk, menghasilkan renda garing renyah keemasan.
-                </p>
-              </div>
-            </Reveal>
+            <InstagramLink />
           </div>
-        </div>
-      </section>
-
-      {/* Pertanyaan Umum (FAQ) — membantu calon pengunjung & SEO pencarian lokal */}
-      <section id="faq" className="scroll-mt-36 mx-auto max-w-6xl px-4 pb-20 sm:px-6">
-        <Reveal className="flex flex-col items-center gap-2 text-center">
-          <span className="text-xs font-black tracking-widest uppercase text-[#106F4D]">
-            Informasi Pengunjung
-          </span>
-          <h2 className="text-3xl font-extrabold text-[#1F2A24] sm:text-4xl">Pertanyaan Umum</h2>
-        </Reveal>
-
-        <div className="mx-auto mt-8 flex max-w-3xl flex-col gap-3">
-          {MATWONA_FAQS.map((faq) => (
-            <details
-              key={faq.question}
-              className="group rounded-2xl border border-[#106F4D]/20 bg-white px-5 py-4 shadow-xs"
-            >
-              <summary className="flex cursor-pointer list-none items-center justify-between gap-4 text-sm font-extrabold text-[#1F2A24] sm:text-base">
-                <span>{faq.question}</span>
-                <span
-                  aria-hidden="true"
-                  className="shrink-0 text-lg font-bold text-[#106F4D] transition-transform group-open:rotate-45"
-                >
-                  +
-                </span>
-              </summary>
-              <p className="mt-3 border-t border-[#E2E7D8] pt-3 text-sm leading-relaxed text-[#5B6B62]">
-                {faq.answer}
-              </p>
-            </details>
-          ))}
-        </div>
-      </section>
-
-      {/* Screen 5: Callout Pemesanan Digital (informasi saja, pemesanan hanya via QR di meja) */}
-      <section className="mx-auto max-w-6xl px-4 pb-20 sm:px-6">
-        <Reveal>
-          <div className="overflow-hidden rounded-3xl border-2 border-primary bg-primary p-8 text-center text-cream shadow-xl sm:p-12">
-            <div className="flex flex-col items-center gap-2">
-              <span className="text-xs font-black tracking-widest uppercase text-cream/80">
-                Sistem Pemesanan Digital
-              </span>
-              <h2 className="text-3xl font-black text-white sm:text-4xl">
-                Duduk di Meja, Langsung Pesan
-              </h2>
-              <p className="max-w-xl text-sm font-semibold text-cream/90">
-                Scan QR di meja kamu, pilih menu favorit, lalu bayar di kasir sambil mengambil
-                pager. Ambil sendiri pesananmu saat sudah siap.
-              </p>
+          {/* Foto fasad outlet belum ada; bingkainya diisi peta. */}
+          <div className="min-w-0 lg:flex-[1.3]">
+            <div className="rotate-1 overflow-hidden rounded-3xl border-7 border-primary md:border-10">
+              <iframe
+                title="Peta lokasi Matwona di Google Maps"
+                src={OUTLET.mapsEmbedUrl}
+                loading="lazy"
+                referrerPolicy="no-referrer-when-downgrade"
+                className="block aspect-4/3 w-full border-0"
+              />
             </div>
           </div>
-        </Reveal>
-      </section>
-
+        </section>
       </main>
 
-      {/* Screen 6: Brand Footer (footer-visit) */}
-      <WhatsappButton href="https://wa.me/6285139839347?text=Halo%20Matwona%2C%20saya%20mau%20tanya%20info%20menu%20dan%20lokasi" />
-
-      {/* pb-24 leaves room for the floating WhatsApp button at the end of the page */}
-      <footer className="border-t border-[#106F4D]/20 bg-[#106F4D] pt-16 pb-24 text-[#FFFFCA]">
-        <div className="mx-auto flex max-w-6xl flex-col gap-12 px-4 sm:px-6">
-          <div className="grid grid-cols-1 gap-10 md:grid-cols-12">
-            <div className="flex flex-col gap-4 md:col-span-5">
-              <Logo variant="light" width={160} />
-              <p className="text-base font-bold text-[#FFFFCA]">
-                Two worlds. One table. Simply, makan.
-              </p>
-              <p className="text-xs text-[#FFFFCA]">
-                Rumah makan spesialis olahan tuna segar dan ayam kampung berlokasi di Bandung, Jawa
-                Barat.
-              </p>
-            </div>
-
-            <div className="flex flex-col gap-2 text-xs md:col-span-3">
-              <span className="font-black uppercase tracking-wider text-[#FFFFCA]">
-                Alamat & Kontak
-              </span>
-              <p className="text-[#FFFFCA]">
-                Jl. Palasari No. 22, Malabar, Kec. Lengkong, Kota Bandung, Jawa Barat 40262
-              </p>
-              <p className="text-[#FFFFCA]">Senin – Minggu (11.00 – 21.00 WIB)</p>
-              <p className="mt-1">
-                <a
-                  href="https://wa.me/6285139839347"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex min-h-11 items-center font-bold text-white hover:underline"
-                >
-                  WhatsApp: +62 851-3983-9347
-                </a>
-              </p>
-            </div>
-
-            <div className="flex flex-col gap-2 text-xs md:col-span-4">
-              <span className="font-black uppercase tracking-wider text-[#FFFFCA]">
-                Tautan Cepat
-              </span>
-              <div className="flex flex-col gap-1.5 font-semibold text-cream">
-                <a
-                  href="#menu"
-                  className="inline-flex min-h-11 items-center transition-colors hover:text-white"
-                >
-                  Daftar Menu
-                </a>
-                <a
-                  href="#outlet"
-                  className="inline-flex min-h-11 items-center transition-colors hover:text-white"
-                >
-                  Kunjungi Outlet
-                </a>
-                <a
-                  href="#cerita"
-                  className="inline-flex min-h-11 items-center transition-colors hover:text-white"
-                >
-                  Cerita Kami
-                </a>
-              </div>
-            </div>
-          </div>
-
-          <div className="flex flex-col items-center justify-between gap-4 border-t border-[#FFFFCA]/20 pt-8 text-xs text-[#FFFFCA] sm:flex-row">
-            <span>© 2026 Matwona Kitchen Bandung. Semua hak cipta dilindungi.</span>
-            <span>
-              Foto menu: materi Matwona. Foto suasana: Wikimedia Commons (CC BY-SA 4.0 / Public
-              Domain).
-            </span>
-          </div>
-        </div>
-      </footer>
+      <SiteFooter />
+      <QuickBar page="home" />
     </div>
   );
 }

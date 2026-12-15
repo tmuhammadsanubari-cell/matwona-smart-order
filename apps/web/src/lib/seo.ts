@@ -1,4 +1,5 @@
 import { MATWONA_CATALOG } from 'shared';
+import { OUTLET } from './outlet-info';
 
 export const DEFAULT_SITE_URL = 'https://matwona.com';
 
@@ -44,7 +45,7 @@ export const MATWONA_FAQS: FaqEntry[] = [
   {
     question: 'Menu andalan apa saja yang ada di Matwona?',
     answer:
-      'Menu favorit kami antara lain olahan tuna segar kualitas ekspor (Sambal Matah, Sambal Dabu-Dabu, Lada Hitam), Bakmie Tuna dan Ayam Kampung, Paket Nasi Telur Barendo, serta aneka kopi dan minuman mulai Rp 13.000 per porsi.',
+      'Menu favorit kami antara lain olahan tuna segar kualitas ekspor (Sambal Matah, Sambal Dabu-Dabu, Lada Garam), Bakmie Tuna dan Ayam Kampung, Paket Nasi Telur Barendo, serta aneka kopi dan minuman mulai Rp 13.000 per porsi.',
   },
   {
     question: 'Bagaimana cara memesan di Matwona?',
@@ -74,6 +75,7 @@ export function buildRestaurantJsonLd(siteUrl = getSiteUrl()) {
     telephone: '+62 851-3983-9347',
     priceRange: 'Rp13.000 – Rp45.000',
     servesCuisine: ['Indonesian', 'Seafood', 'Olahan Tuna', 'Ayam Kampung', 'Bakmie'],
+    sameAs: [OUTLET.instagramUrl],
     hasMap: 'https://share.google/PHQMnkG4VfUNKFSx1',
     areaServed: {
       '@type': 'City',
@@ -98,7 +100,7 @@ export function buildRestaurantJsonLd(siteUrl = getSiteUrl()) {
     hasMenu: {
       '@type': 'Menu',
       name: 'Buku Menu Matwona Bandung',
-      url: `${siteUrl}/#menu`,
+      url: `${siteUrl}/menu`,
       hasMenuSection: MATWONA_CATALOG.map((section) => ({
         '@type': 'MenuSection',
         name: section.name,
