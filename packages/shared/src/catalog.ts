@@ -347,8 +347,8 @@ export const MATWONA_CATALOG: CatalogSection[] = [
     name: 'Minuman Segar',
     printerStation: 'bar',
     items: [
-      item('MN-IL', 'Ice Lemonade Sweetened', 16000, 'Lemonade dingin dengan pemanis.', undefined, false, 'Ice Lemonade', 'Sweetened (Manis)'),
-      item('MN-IL-ORI', 'Ice Lemonade Original', 16000, 'Lemonade dingin tanpa pemanis.', undefined, false, 'Ice Lemonade', 'Original'),
+      item('MN-IL', 'Ice Lemonade Sweetened', 16000, 'Lemonade dingin, tersedia manis atau original.', undefined, false, 'Ice Lemonade', 'Sweetened (Manis)'),
+      item('MN-IL-ORI', 'Ice Lemonade Original', 16000, 'Lemonade dingin, tersedia manis atau original.', undefined, false, 'Ice Lemonade', 'Original'),
       item('MN-LMT', 'Ice Lemon Tea', 16000, 'Teh lemon dingin.', undefined, false, 'Lemon Tea', 'Ice (Dingin)'),
       item('MN-HLT', 'Hot Lemon Tea', 14000, 'Teh lemon hangat.', undefined, false, 'Lemon Tea', 'Hot (Hangat)'),
       item('MN-ETM', 'Sweet Iced Tea', 8000, 'Es teh manis.', undefined, false, 'Sweet Tea', 'Ice (Dingin)'),
