@@ -57,6 +57,7 @@ Setiap pasangan teks/latar yang dipakai komponen diuji otomatis (≥ 4,5:1, NFR-
 ## Halaman publik (desain ulang Desember 2026)
 
 - Motif atap tenda warung (garis `primary`/`accent`, kelas `awning-*` di `globals.css`), kartu radius 24 px, tombol pil.
+- Tingkat pedas ditandai api dari lembar menu (`public/menu/flame-1.webp`, `flame-2.webp`), bukan tulisan.
 - Teks putih di atas `accent` hanya sebagai teks besar (≥ 19 px tebal), mis. strip info.
 - HP: bar aksi cepat menempel di bawah; desktop: tombol WhatsApp di header.
 
