@@ -6,8 +6,8 @@ import { BottomSheet } from '@/components/ui/bottom-sheet';
 
 const PRINTED_MENUS = [
   { title: 'Olahan Tuna & Alacarte', src: '/menu/menu-tuna.webp', width: 1600, height: 1131 },
-  { title: 'Bakmie, Nasi Telur & Camilan', src: '/menu/menu-bakmie.webp', width: 1600, height: 1131 },
-  { title: 'Signature Coffee, Tea & Minuman', src: '/menu/menu-minuman.webp', width: 1131, height: 1600 },
+  { title: 'Bakmie, Nasi Telur & Camilan', src: '/menu/menu-bakmie-v2.webp', width: 1360, height: 961 },
+  { title: 'Signature Coffee, Tea & Minuman', src: '/menu/menu-minuman-v2.webp', width: 721, height: 1020 },
 ];
 
 export function PrintedMenus() {

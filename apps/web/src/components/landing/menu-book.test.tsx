@@ -48,7 +48,7 @@ describe('MenuBook (FR-012)', () => {
     book();
 
     expect(screen.getByRole('status').textContent).toBe('42 menu');
-    expect(screen.getByRole('button', { name: /^Paket Nasi Telur Barendo Chilli Oil.*16K$/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^Ice Lemonade Sweetened.*16K$/ })).toBeTruthy();
   });
 
   it('replaces it with the current names and prices from the API', async () => {
@@ -80,7 +80,7 @@ describe('MenuBook (FR-012)', () => {
     book();
 
     fireEvent.click(screen.getByRole('button', { name: 'Nasi Telur' }));
-    expect(screen.getByRole('status').textContent).toBe('4 menu');
+    expect(screen.getByRole('status').textContent).toBe('3 menu');
 
     fireEvent.change(screen.getByRole('searchbox', { name: 'Cari di buku menu' }), { target: { value: 'sushi' } });
     expect(screen.getByText('Menu tidak ditemukan')).toBeTruthy();

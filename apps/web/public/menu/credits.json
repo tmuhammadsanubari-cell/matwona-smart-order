@@ -140,5 +140,13 @@
         "reason": "Sourdough Tuna Melt belum ada dalam katalog; harga belum diberikan."
       }
     ]
+  },
+  "updated_sheets": {
+    "received": "2026-12-15",
+    "files": [
+      "menu-bakmie-v2.webp",
+      "menu-minuman-v2.webp"
+    ],
+    "note": "Lembar pengganti dari pemilik proyek; dikonversi ke WebP tanpa pemotongan."
   }
 }
