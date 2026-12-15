@@ -1,4 +1,4 @@
-/** Katalog acuan dari tiga lembar menu Matwona yang diberikan mitra pada 11 November 2026.
+/** Katalog acuan dari tiga lembar menu Matwona yang diberikan mitra pada 11 November 2026, disesuaikan dengan lembar yang diterima 15 Desember 2026.
  * Dipakai oleh buku menu publik dan seed lokal agar nama serta harga tidak berbeda.
  * Ketersediaan dan perubahan operasional tetap dikelola lewat API/admin.
  */
@@ -59,7 +59,7 @@ export const MATWONA_CATALOG: CatalogSection[] = [
         true,
         'Matwona Tuna Reguler',
         'Sambal Matah',
-        'Pedas Level 2',
+        'Pedas Level 1',
       ),
       item(
         'TN-SMT-J',
@@ -70,7 +70,7 @@ export const MATWONA_CATALOG: CatalogSection[] = [
         true,
         'Matwona Tuna Jumbo',
         'Sambal Matah',
-        'Pedas Level 2',
+        'Pedas Level 1',
       ),
       item(
         'TN-DAB-R',
@@ -158,10 +158,10 @@ export const MATWONA_CATALOG: CatalogSection[] = [
         35000,
         'Mi homemade berbahan tepung mocaf, dengan ayam kampung suwir berbumbu lada garam dan jukut goreng.',
         'bakmie-ayam.png',
-        false,
+        true,
         'Bakmie Ayam Kampung',
         'Original Lada Garam',
-        'Non-Pedas',
+        'Pedas Level 1',
       ),
       item(
         'BM-AY-CHO',
@@ -180,10 +180,10 @@ export const MATWONA_CATALOG: CatalogSection[] = [
         35000,
         'Mi homemade berbahan tepung mocaf, dengan tuna suwir berbumbu lada garam dan jukut goreng.',
         'bakmie-tuna.png',
-        false,
+        true,
         'Bakmie Tuna',
         'Original Lada Garam',
-        'Non-Pedas',
+        'Pedas Level 1',
       ),
       item(
         'BM-TN-CHO',
@@ -210,17 +210,6 @@ export const MATWONA_CATALOG: CatalogSection[] = [
     printerStation: 'kitchen',
     items: [
       item('TL-NSP', 'Paket Nasi Telur Barendo', 13000, 'Nasi dengan telur barendo renyah.', 'paket-nasi-telur-barendo.png', false, 'Paket Nasi Telur Barendo', 'Original', 'Non-Pedas'),
-      item(
-        'TL-CHO',
-        'Paket Nasi Telur Barendo Chilli Oil',
-        16000,
-        'Nasi dan telur barendo dengan chilli oil.',
-        undefined,
-        true,
-        'Paket Nasi Telur Barendo',
-        'Chilli Oil',
-        'Pedas Level 2',
-      ),
       item(
         'TL-SMT',
         'Paket Nasi Telur Barendo Matah',
@@ -358,7 +347,8 @@ export const MATWONA_CATALOG: CatalogSection[] = [
     name: 'Minuman Segar',
     printerStation: 'bar',
     items: [
-      item('MN-IL', 'Ice Lemon', 16000, 'Minuman lemon dingin.'),
+      item('MN-IL', 'Ice Lemonade Sweetened', 16000, 'Lemonade dingin dengan pemanis.', undefined, false, 'Ice Lemonade', 'Sweetened (Manis)'),
+      item('MN-IL-ORI', 'Ice Lemonade Original', 16000, 'Lemonade dingin tanpa pemanis.', undefined, false, 'Ice Lemonade', 'Original'),
       item('MN-LMT', 'Ice Lemon Tea', 16000, 'Teh lemon dingin.', undefined, false, 'Lemon Tea', 'Ice (Dingin)'),
       item('MN-HLT', 'Hot Lemon Tea', 14000, 'Teh lemon hangat.', undefined, false, 'Lemon Tea', 'Hot (Hangat)'),
       item('MN-ETM', 'Sweet Iced Tea', 8000, 'Es teh manis.', undefined, false, 'Sweet Tea', 'Ice (Dingin)'),
