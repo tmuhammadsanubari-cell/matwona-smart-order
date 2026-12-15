@@ -50,8 +50,15 @@ Setiap pasangan teks/latar yang dipakai komponen diuji otomatis (≥ 4,5:1, NFR-
 
 - **Mosvita** (font utama, heading & body). File font belum tersedia → fallback **Plus Jakarta Sans** (Google Fonts) melalui `next/font`.
 - **Anton** hanya untuk logo. Jangan dipakai untuk teks UI.
+- **Lobster** (`font-hand`) hanya untuk judul di halaman publik (`/` dan `/menu`), meniru papan menu lukis tangan. Dimuat di `app/(landing)/layout.tsx`; jangan dipakai di menu digital atau halaman staf.
 - Skala (desain): Display 36 (`text-display`), H1 28 (`text-h1`), H2 22 (`text-h2`), H3 18 (`text-lg`), Body 16, Small 14, Caption 12; heading `font-extrabold`/`font-bold`.
 - Logo: pakai komponen `<Logo variant="light|green" />` yang membaca file resmi di `apps/web/public/brand/`, jangan diketik ulang dengan font.
+
+## Halaman publik (desain ulang Desember 2026)
+
+- Motif atap tenda warung (garis `primary`/`accent`, kelas `awning-*` di `globals.css`), kartu radius 24 px, tombol pil.
+- Teks putih di atas `accent` hanya sebagai teks besar (≥ 19 px tebal), mis. strip info.
+- HP: bar aksi cepat menempel di bawah; desktop: tombol WhatsApp di header.
 
 ## Fotografi
 
