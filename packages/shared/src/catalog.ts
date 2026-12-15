@@ -59,7 +59,7 @@ export const MATWONA_CATALOG: CatalogSection[] = [
         true,
         'Matwona Tuna Reguler',
         'Sambal Matah',
-        'Pedas Level 2',
+        'Pedas Level 1',
       ),
       item(
         'TN-SMT-J',
@@ -70,7 +70,7 @@ export const MATWONA_CATALOG: CatalogSection[] = [
         true,
         'Matwona Tuna Jumbo',
         'Sambal Matah',
-        'Pedas Level 2',
+        'Pedas Level 1',
       ),
       item(
         'TN-DAB-R',
@@ -158,10 +158,10 @@ export const MATWONA_CATALOG: CatalogSection[] = [
         35000,
         'Mi homemade berbahan tepung mocaf, dengan ayam kampung suwir berbumbu lada garam dan jukut goreng.',
         'bakmie-ayam.png',
-        false,
+        true,
         'Bakmie Ayam Kampung',
         'Original Lada Garam',
-        'Non-Pedas',
+        'Pedas Level 1',
       ),
       item(
         'BM-AY-CHO',
@@ -180,10 +180,10 @@ export const MATWONA_CATALOG: CatalogSection[] = [
         35000,
         'Mi homemade berbahan tepung mocaf, dengan tuna suwir berbumbu lada garam dan jukut goreng.',
         'bakmie-tuna.png',
-        false,
+        true,
         'Bakmie Tuna',
         'Original Lada Garam',
-        'Non-Pedas',
+        'Pedas Level 1',
       ),
       item(
         'BM-TN-CHO',
