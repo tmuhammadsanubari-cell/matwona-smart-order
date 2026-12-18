@@ -119,6 +119,13 @@ Sumber: [notulen & analisis gap](notulen/2026-11-24-analisis-gap-diskusi-mitra.m
 | [x] | S3-25 | Batasi percobaan PIN absensi salah (5×/10 menit per staf, `429 RATE_LIMITED`) + test | FR-030, NFR-006 | 🟢 | BE | S3-16 |
 | [x] | S3-26 | Petakan kolom varian (`variant_group`, `variant_label`, `spice_level`) di impor CSV produk + template, preview transaksi, & missing items | FR-027, FR-013 | 🟢 | BE | S3-12 |
 | [ ] | S3-27 | ~~Tindak lanjut approval Olsera Open API~~ *Keputusan 9 Des 2026: tidak memakai Olsera API key, sinkronisasi memakai upload data CSV (konsol uji API tetap dipertahankan opsional)* | FR-023, R-01 | 🟢 | PM | S0-08 |
+| [ ] | S3-28 | Jabatan karyawan: tabel `positions`, `users.position_id`, dan `email`/`password_hash`/`role` boleh kosong bersamaan (dijaga constraint `CHECK`). Migrasi akun lama: akun kasir otomatis berjabatan "Kasir"; seed jabatan Kasir, Dapur, Bar. Selaraskan kontrak DTO di `packages/shared` (`StaffDto`, `StaffPinOptionDto`, `StaffAttendanceDto`) bersama FE2 | FR-021, FR-030 | 🟢 | BE | S3-16 |
+| [ ] | S3-29 | API jabatan & hak akses: CRUD `/positions`, buat karyawan tanpa login (PIN wajib), `PATCH /staff/:id/access` (naik butuh email + password sementara; turun mencabut sesi), tolak login serta reset password/2FA akun tanpa login, tolak hapus staf berriwayat absensi (hanya nonaktifkan), `staff-options` memuat jabatan + test + catat di `docs/API.md` | FR-021, FR-030 | 🟢 | BE | S3-28 |
+| [ ] | S3-30 | UI admin & kasir: kelola jabatan, form staf (email dan password hanya muncul bila akses bukan "Tanpa login"; PIN wajib bila tanpa login), tombol ubah hak akses, label jabatan di modal absensi dan rekap, cek di 360 px | FR-021, FR-030 | 🟢 | FE2 | S3-29 |
+| [ ] | S3-31 | Selaraskan dokumen: PRD (FR-021, 2.2.6, 2.2.19, ERD, tabel endpoint) menjadi baku setelah disetujui, serta aturan 10 di `CLAUDE.md` ("Tidak ada role Dapur" diperjelas: jabatan Dapur tanpa login diperbolehkan, akun dan layar dapur tetap di luar scope) | FR-021, FR-030 | 🟢 | SA | – |
+| [ ] | S3-32 | Test case & UAT: akun tanpa login tidak bisa login, karyawan dapur absen di perangkat kasir, turun akses mencabut sesi, hapus staf berriwayat ditolak | FR-030 | 🟢 | QA | S3-29 |
+
+> **S3-28 s.d. S3-32 (jabatan karyawan) adalah usulan 18 Des 2026, menunggu persetujuan PM.** Latar belakang dan aturan lengkap ada di PRD 2.2.19. Prioritas 🟢: kerjakan setelah task 🔴 dan UAT tidak terganggu, karena mitra menilai absensi tidak terlalu penting (notulen 24 Nov).
 
 ## Sprint 4 — Hardening & UAT (Minggu 14)
 

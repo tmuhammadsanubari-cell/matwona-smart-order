@@ -71,7 +71,7 @@ Matwona adalah rumah makan dengan konsep *small, lively food house* dan open kit
 | Kasir | Staf yang menerima pesanan dan pembayaran | Notifikasi pesanan realtime, konfirmasi cepat, tandai pembayaran tunai/di kasir, tiket dapur/bar tercetak otomatis, pengingat cek stok |
 | Admin/Owner | Pemilik Matwona | Kelola menu/meja/promo/staf, pengaturan outlet (mode layanan, printer, notifikasi), sinkronisasi Olsera, lihat analitik & performa rekomendasi, notifikasi pesanan via Telegram/WhatsApp |
 
-> Catatan: pesanan diteruskan ke dapur dan bar lewat **tiket cetak per station** (FR-024), mengikuti cara Matwona memakai printer per grup produk di Olsera. Tetap tidak ada role Dapur dan tidak ada Kitchen Display System (layar dapur) pada versi ini.
+> Catatan: pesanan diteruskan ke dapur dan bar lewat **tiket cetak per station** (FR-024), mengikuti cara Matwona memakai printer per grup produk di Olsera. Tetap tidak ada akun atau hak akses khusus dapur dan tidak ada Kitchen Display System (layar dapur) pada versi ini. Karyawan dapur tetap bisa dicatat sebagai **jabatan** tanpa login untuk keperluan absensi (FR-030, 2.2.19).
 
 ### 1.4 Ruang Lingkup (Scope)
 
@@ -92,7 +92,8 @@ Matwona adalah rumah makan dengan konsep *small, lively food house* dan open kit
 - Deployment cloud dan dokumentasi (BRS, SRS, SDD, UAT, user guide).
 
 **Di Luar Scope:**
-- Kitchen Display System (layar dapur) dan role Dapur. Tiket cetak per station (FR-024) tetap masuk scope.
+- Kitchen Display System (layar dapur) dan akun atau hak akses khusus dapur. Tiket cetak per station (FR-024) tetap masuk scope, dan jabatan Dapur untuk absensi (tanpa login) masuk scope lewat FR-030.
+- Hak akses dinamis (role dan izin rinci yang dibuat dan diatur sendiri oleh admin). Hak akses tetap tiga tingkat: Tanpa login, Kasir, Admin. Izin rinci per jabatan masuk roadmap bila nanti ada posisi yang membutuhkannya.
 - Perhitungan HPP dan margin per menu (masukan mitra 24 Nov 2026, masuk roadmap).
 - Aplikasi native Android/iOS (cukup PWA).
 - Login/akun pelanggan, program loyalitas, poin member.
@@ -126,7 +127,7 @@ Matwona adalah rumah makan dengan konsep *small, lively food house* dan open kit
 | FR-018 | Menu engineering | Should Have | Klasifikasi menu ke Star/Plowhorse/Puzzle/Dog berdasarkan popularitas & kontribusi omzet |
 | FR-019 | Performa rekomendasi | Should Have | Impression, klik, add-to-cart dari rekomendasi, dan attach rate |
 | FR-020 | Manajemen promo | Should Have | CRUD promo (persentase/nominal, periode aktif, item terkait, kuota porsi) yang tampil di landing & menu |
-| FR-021 | Manajemen akun staf | Should Have | Admin membuat, menonaktifkan, dan reset password akun kasir |
+| FR-021 | Manajemen akun staf & jabatan | Should Have | Admin membuat, menonaktifkan, dan reset password akun kasir; mengelola daftar jabatan karyawan (mis. Dapur, Waitress) dan mengubah hak akses staf (Tanpa login / Kasir / Admin). *Jabatan dan hak akses: usulan revisi 1.3 (2.2.19)* |
 | FR-022 | Retrain model rekomendasi | Should Have | Training ulang terjadwal harian dan tombol manual di dashboard admin |
 | FR-023 | Adapter API Olsera | Could Have | Implementasi `OlseraApiAdapter` setelah akses API di-approve Olsera (key sudah ada, approval belum keluar per 28 Nov 2026) |
 | FR-024 | Cetak struk & tiket per station | Must Have | Struk kasir dan tiket dapur/bar dipisah otomatis berdasarkan kategori, dikirim ke printer thermal LAN/Bluetooth di outlet |
@@ -135,7 +136,7 @@ Matwona adalah rumah makan dengan konsep *small, lively food house* dan open kit
 | FR-027 | Varian menu & navigasi kategori | Should Have | Menu sejenis (mis. Tuna Jumbo dengan sambal berbeda) tampil sebagai satu kartu dengan pilihan varian di pop-up; tombol pop-up daftar kategori |
 | FR-028 | Pengingat & peringatan stok | Should Have | Pengingat cek stok pada jam yang diatur admin dan peringatan menu dengan stok menipis/habis |
 | FR-029 | Notifikasi owner | Should Have | Notifikasi pesanan baru (dengan catatan item) dan stok menipis ke Telegram dan webhook WhatsApp |
-| FR-030 | Absensi staf dengan PIN | Could Have | Staf absen masuk/pulang dengan PIN 4–6 digit di perangkat kasir; admin melihat rekap per rentang tanggal |
+| FR-030 | Absensi staf dengan PIN | Could Have | Staf absen masuk/pulang dengan PIN 4–6 digit di perangkat kasir; admin melihat rekap per rentang tanggal. Karyawan tanpa akun login (mis. dapur) juga bisa absen *(usulan revisi 1.3, 2.2.19)* |
 
 ### 1.6 Kebutuhan Non-Fungsional
 
@@ -355,7 +356,7 @@ Fitur 14–19 ditambahkan dari diskusi mitra 24 Nov 2026 (`docs/notulen/`). "Seb
 
 #### 2.2.6 Autentikasi Staf & RBAC
 
-**Deskripsi:** Login berbasis email & password untuk role `CASHIER` dan `ADMIN`. Admin membuat dan menonaktifkan akun kasir.
+**Deskripsi:** Login berbasis email & password untuk role `CASHIER` dan `ADMIN`. Admin membuat dan menonaktifkan akun kasir. Karyawan dengan hak akses "Tanpa login" (usulan revisi 1.3, lihat 2.2.19) tidak punya email maupun password dan tidak bisa login.
 
 **User Stories:**
 - Sebagai owner, saya ingin hanya staf berwenang yang bisa membuka dashboard, agar data penjualan aman.
@@ -366,6 +367,7 @@ Fitur 14–19 ditambahkan dari diskusi mitra 24 Nov 2026 (`docs/notulen/`). "Seb
 - [ ] Kasir yang membuka URL admin mendapat halaman 403.
 - [ ] Akun nonaktif tidak bisa login dan refresh token-nya dicabut.
 - [ ] Logout menghapus cookie token dan mencabut refresh token di server.
+- [ ] *(Usulan 1.3)* Akun tanpa login tidak bisa login, dan reset password serta reset 2FA untuk akun itu ditolak.
 
 **Catatan Teknis:** lihat 4.4.
 
@@ -662,17 +664,52 @@ Admin juga mengaktifkan atau mematikan QRIS (`qris_enabled`). Pengaturan berlaku
 
 ---
 
-#### 2.2.19 Absensi Staf dengan PIN (FR-030)
+#### 2.2.19 Absensi Staf dengan PIN & Jabatan Karyawan (FR-030, FR-021)
 
 **Deskripsi:** Staf absen masuk/pulang dari perangkat kasir dengan memilih nama dan memasukkan PIN 4–6 digit. Admin mengatur PIN setiap staf dan melihat rekap absensi per rentang tanggal (default 7 hari). Mitra menyebut fitur ini tidak terlalu penting untuk Matwona karena sudah punya sistem absensi sendiri, tetapi berguna bila produk dijual ke outlet lain.
+
+> **Usulan revisi 1.3 (draf task S3-28 s.d. S3-32, menunggu persetujuan PM dan mitra):** saat ini absensi hanya bisa dipakai akun dengan role `ADMIN` atau `CASHIER`, sehingga karyawan lain (mis. dapur) harus dibuatkan akun Kasir, padahal akun itu bisa membuka dashboard kasir dan menandai pesanan lunas. Usulan ini memisahkan **jabatan** dari **hak akses**.
+
+**Jabatan dan hak akses (usulan):**
+
+| | Jabatan | Hak akses |
+|---|---|---|
+| Artinya | Karyawan bekerja sebagai apa (label) | Boleh membuka apa di sistem |
+| Contoh | Kasir, Dapur, Bar, Waitress | Tanpa login, Kasir, Admin |
+| Diatur oleh | Admin, bebas menambah, mengubah, menonaktifkan | Admin, memilih dari tiga tingkat tetap |
+
+| Hak akses | Login | Dashboard kasir | Dashboard admin | Absen dengan PIN |
+|---|---|---|---|---|
+| Tanpa login | Tidak | Tidak | Tidak | Ya |
+| Kasir (`CASHIER`) | Ya | Ya | Tidak | Ya |
+| Admin (`ADMIN`) | Ya | Ya | Ya | Ya |
+
+**Aturan (usulan):**
+- Karyawan "Tanpa login" hanya punya nama, jabatan, dan PIN. Email, password, dan role dikosongkan.
+- PIN wajib untuk karyawan "Tanpa login", karena itu satu-satunya kegunaan datanya.
+- Jabatan yang masih dipakai tidak bisa dihapus, hanya dinonaktifkan. Jabatan awal: Kasir, Dapur, Bar.
+- Admin dapat mengubah hak akses staf. Menaikkan akses butuh email dan password sementara (staf wajib menggantinya saat login pertama). Menurunkan akses ke "Tanpa login" menghapus email, password, 2FA, dan sesi loginnya.
+- Staf yang punya riwayat absensi tidak dihapus permanen, hanya dinonaktifkan, agar riwayat tidak ikut hilang.
+- Rekap absensi menampilkan jabatan staf saat ini, bukan jabatan saat absen dicatat.
+- Hak akses Kasir tetap satu paket (termasuk menandai pesanan lunas). Izin rinci per jabatan, misalnya waitress yang hanya boleh melihat pesanan, tidak termasuk usulan ini.
+
+**User Stories:**
+- Sebagai owner, saya ingin mencatat absensi karyawan dapur tanpa memberi mereka akun login, agar mereka tidak bisa membuka dashboard kasir.
+- Sebagai owner, saya ingin menambah jabatan baru (mis. Waitress) sendiri, agar sistem tetap bisa dipakai saat posisi karyawan bertambah.
+- Sebagai owner, saya ingin menaikkan atau menurunkan hak akses karyawan, agar akses mengikuti tugasnya.
 
 **Acceptance Criteria:**
 - [ ] Admin mengatur PIN staf (disimpan sebagai hash bcrypt).
 - [ ] Absen masuk ditolak bila staf masih tercatat masuk; absen pulang ditolak bila belum absen masuk.
 - [ ] Admin melihat rekap per rentang tanggal dan per staf.
 - [ ] Percobaan PIN salah dibatasi (mis. 5 kali per 10 menit per staf) untuk mencegah PIN ditebak.
+- [ ] *(Usulan 1.3)* Admin menambah, mengubah, dan menonaktifkan jabatan; jabatan yang masih dipakai tidak bisa dihapus.
+- [ ] *(Usulan 1.3)* Admin membuat karyawan tanpa login (nama, jabatan, PIN wajib) yang bisa absen di perangkat kasir tetapi tidak bisa login.
+- [ ] *(Usulan 1.3)* Admin mengubah hak akses staf. Setelah diturunkan ke "Tanpa login", sesi lama langsung tidak berlaku.
+- [ ] *(Usulan 1.3)* Staf yang punya riwayat absensi tidak bisa dihapus permanen, hanya dinonaktifkan.
+- [ ] *(Usulan 1.3)* Modal absensi dan rekap admin menampilkan jabatan staf.
 
-**Status implementasi:** semua kriteria kecuali pembatasan percobaan PIN sudah ada.
+**Status implementasi (per 18 Des 2026):** empat kriteria pertama sudah ada dan punya test, termasuk pembatasan percobaan PIN (S3-25, `429 RATE_LIMITED`). Jabatan dan hak akses belum dikerjakan (S3-28 s.d. S3-32). Catatan perilaku saat ini: menghapus akun staf ikut menghapus seluruh riwayat absensinya (`ON DELETE CASCADE`).
 
 ---
 
@@ -751,6 +788,8 @@ erDiagram
     MENU_ITEMS ||--o{ RECOMMENDATION_EVENTS : "shown as"
     ORDERS ||--o{ RECOMMENDATION_EVENTS : "converted in"
     OUTLETS ||--o{ STAFF_ATTENDANCES : logs
+    OUTLETS ||--o{ POSITIONS : defines
+    POSITIONS ||--o{ USERS : "jabatan"
     USERS ||--o{ STAFF_ATTENDANCES : "clocks in"
 
     OUTLETS {
@@ -770,10 +809,17 @@ erDiagram
         uuid id PK
         uuid outlet_id FK
         string name
-        string email UK
-        string password_hash
+        string email UK "NULL bila tanpa login (usulan 1.3)"
+        string password_hash "NULL bila tanpa login"
         string pin_hash
-        enum role
+        enum role "NULL bila tanpa login"
+        uuid position_id FK "usulan 1.3"
+        boolean is_active
+    }
+    POSITIONS {
+        uuid id PK
+        uuid outlet_id FK
+        string name
         boolean is_active
     }
     STAFF_ATTENDANCES {
@@ -1135,14 +1181,28 @@ Konvensi: nama tabel `snake_case` jamak, primary key UUID v7, nominal uang `INTE
 | id | UUID | PK | Primary key |
 | outlet_id | UUID | FK → outlets.id, NOT NULL | Outlet tempat bekerja |
 | name | VARCHAR(100) | NOT NULL | Nama staf |
-| email | VARCHAR(150) | UNIQUE, NOT NULL | Email login |
-| password_hash | VARCHAR(255) | NOT NULL | bcrypt |
-| pin_hash | VARCHAR(255) | NULL | bcrypt PIN absensi 4–6 digit (FR-030) |
-| role | ENUM(`ADMIN`,`CASHIER`) | NOT NULL | Role |
+| email | VARCHAR(150) | UNIQUE, NULL | Email login. *Usulan 1.3:* NULL = karyawan tanpa login (saat ini NOT NULL) |
+| password_hash | VARCHAR(255) | NULL | bcrypt. *Usulan 1.3:* NULL = karyawan tanpa login (saat ini NOT NULL) |
+| pin_hash | VARCHAR(255) | NULL | bcrypt PIN absensi 4–6 digit (FR-030); wajib bila `role` NULL |
+| role | ENUM(`ADMIN`,`CASHIER`) | NULL | Hak akses. *Usulan 1.3:* NULL = Tanpa login (saat ini NOT NULL) |
+| position_id | UUID | FK → positions.id, NULL | Jabatan karyawan *(usulan 1.3)* |
 | is_active | BOOLEAN | NOT NULL, DEFAULT TRUE | Status akun |
 | failed_login_count | SMALLINT | NOT NULL, DEFAULT 0 | Untuk lockout |
 | locked_until | TIMESTAMPTZ | NULL | Akhir masa kunci |
 | last_login_at | TIMESTAMPTZ | NULL | Login terakhir |
+| created_at | TIMESTAMPTZ | NOT NULL, DEFAULT NOW() | Waktu pembuatan |
+| updated_at | TIMESTAMPTZ | NOT NULL, DEFAULT NOW() | Waktu update |
+
+> Usulan 1.3: `email`, `password_hash`, dan `role` dijaga constraint `CHECK` agar ketiganya sekaligus NULL (tanpa login) atau sekaligus terisi. Karena PostgreSQL mengizinkan banyak NULL pada kolom UNIQUE, beberapa karyawan tanpa login tidak bentrok.
+
+#### Tabel: positions *(usulan 1.3)*
+
+| Kolom | Tipe Data | Constraint | Deskripsi |
+|-------|-----------|------------|-----------|
+| id | UUID | PK | Primary key |
+| outlet_id | UUID | FK → outlets.id, NOT NULL | Outlet |
+| name | VARCHAR(60) | NOT NULL | Nama jabatan (mis. Kasir, Dapur, Bar, Waitress); UNIQUE bersama `outlet_id` |
+| is_active | BOOLEAN | NOT NULL, DEFAULT TRUE | Jabatan yang masih dipakai hanya bisa dinonaktifkan, tidak dihapus |
 | created_at | TIMESTAMPTZ | NOT NULL, DEFAULT NOW() | Waktu pembuatan |
 | updated_at | TIMESTAMPTZ | NOT NULL, DEFAULT NOW() | Waktu update |
 
@@ -1394,6 +1454,8 @@ Index: `(outlet_id, created_at)`, `(outlet_id, status)`, `(table_id, created_at)
 
 Index: `(outlet_id, clock_in_at)`, `(user_id, clock_in_at)`. Dipakai FR-030.
 
+> Usulan 1.3: staf yang punya baris di tabel ini tidak dihapus permanen, hanya dinonaktifkan. Saat ini `DELETE /staff/:id` ikut menghapus riwayat absensinya karena `ON DELETE CASCADE`.
+
 > Usulan kolom baru yang belum ada di `schema.prisma`: `orders.pager_number VARCHAR(10) NULL` untuk nomor pager mode *self pick-up* (FR-026).
 
 ### 4.3 API Endpoints
@@ -1458,7 +1520,7 @@ Base URL: `https://api.<domain>/api`. Semua response JSON dengan format `{ "succ
 
 | Method | Endpoint | Deskripsi | Auth |
 |--------|----------|-----------|------|
-| GET | `/attendance/staff-options` | Daftar staf aktif + status PIN & status masuk (FR-030) | ✅ CASHIER, ADMIN |
+| GET | `/attendance/staff-options` | Daftar staf aktif + status PIN & status masuk (FR-030). *Usulan 1.3:* termasuk karyawan tanpa login dan memuat jabatan | ✅ CASHIER, ADMIN |
 | POST | `/attendance/clock` | Absen masuk/pulang dengan PIN | ✅ CASHIER, ADMIN |
 | GET | `/attendance` | Rekap absensi (`from`, `to`, `userId`) | ✅ ADMIN |
 
@@ -1497,11 +1559,23 @@ Base URL: `https://api.<domain>/api`. Semua response JSON dengan format `{ "succ
 | PATCH | `/promos/:id/toggle` | Aktif/nonaktifkan promo | ✅ ADMIN |
 | DELETE | `/promos/:id` | Hapus promo | ✅ ADMIN |
 | GET | `/staff` | Daftar staf | ✅ ADMIN |
-| POST | `/staff` | Buat akun staf (PIN absensi opsional) | ✅ ADMIN |
+| POST | `/staff` | Buat akun staf (PIN absensi opsional). *Usulan 1.3:* bisa membuat karyawan tanpa login (jabatan + PIN wajib, tanpa email/password) | ✅ ADMIN |
 | PATCH | `/staff/:id/toggle` | Aktif/nonaktifkan akun | ✅ ADMIN |
 | PATCH | `/staff/:id/password` | Reset password | ✅ ADMIN |
 | PATCH | `/staff/:id/pin` | Atur PIN absensi (FR-030) | ✅ ADMIN |
-| DELETE | `/staff/:id` | Hapus akun staf | ✅ ADMIN |
+| DELETE | `/staff/:id` | Hapus akun staf. *Usulan 1.3:* ditolak bila staf punya riwayat absensi (gunakan nonaktifkan) | ✅ ADMIN |
+| PATCH | `/staff/:id/access` | 🆕 Ubah hak akses: `NONE` / `CASHIER` / `ADMIN` (naik butuh email + password sementara; turun mencabut sesi) | 🆕 ADMIN |
+
+#### Jabatan Karyawan *(usulan 1.3)*
+
+> 🆕 = usulan revisi 1.3, belum diimplementasikan. Kontrak DTO diselaraskan di `packages/shared` sebelum BE dan FE2 mulai (S3-28, S3-29).
+
+| Method | Endpoint | Deskripsi | Auth |
+|--------|----------|-----------|------|
+| GET | `/positions` | Daftar jabatan outlet (`?includeInactive=true` untuk admin) | 🆕 CASHIER, ADMIN |
+| POST | `/positions` | Tambah jabatan | 🆕 ADMIN |
+| PATCH | `/positions/:id` | Ubah nama jabatan | 🆕 ADMIN |
+| PATCH | `/positions/:id/toggle` | Aktifkan atau nonaktifkan jabatan | 🆕 ADMIN |
 
 #### Analitik
 
@@ -1663,6 +1737,7 @@ sequenceDiagram
 | Kelola meja & cetak QR | ❌ | ❌ | ✅ |
 | Kelola promo | ❌ | ❌ | ✅ |
 | Kelola akun staf | ❌ | ❌ | ✅ |
+| Kelola jabatan & hak akses karyawan *(usulan 1.3)* | ❌ | ❌ | ✅ |
 | Sinkronisasi Olsera | ❌ | ❌ | ✅ |
 | Analitik & performa rekomendasi | ❌ | ❌ | ✅ |
 | Training ulang model | ❌ | ❌ | ✅ |
@@ -2037,6 +2112,7 @@ Tanda "–" berarti status belum diperbarui di dokumen ini. Notulen lengkap disk
 | 1.0 | 30 Oktober 2026 | Dokumen awal berdasarkan notulensi mitra Matwona, Panduan Computing Project 2026, dan Brand Guideline Matwona | Tim Computing Project |
 | 1.1 | 30 Oktober 2026 | Versi stack diselaraskan dengan scaffold repo: Next.js 16, NestJS 12 (ESM), Prisma 7, Tailwind CSS v4, TypeScript 6, Vitest | Tim Computing Project |
 | 1.2 | 28 November 2026 | Revisi dari diskusi mitra 24 Nov 2026: bayar di kasir jadi alur utama & QRIS opsional per outlet (FR-005 turun ke Should); FR-024 naik ke Must menjadi cetak tiket per station; FR baru FR-026 s.d. FR-030 (mode layanan, varian menu, pengingat stok, notifikasi owner, absensi PIN); kuota promo di FR-020; status API Olsera (key ada, menunggu approval); batasan printer LAN dari cloud; tabel database & endpoint disesuaikan dengan kode (`fc6dbba`); risiko R-11 s.d. R-13; jawaban Lampiran G no. 3, 4, 7, 8 | Tim Computing Project |
+| 1.3 (draf) | 18 Desember 2026 | **Usulan, menunggu persetujuan PM dan mitra:** jabatan karyawan yang bisa diatur admin dan pemisahan jabatan dari hak akses (Tanpa login / Kasir / Admin) agar karyawan non-kasir seperti dapur bisa absen tanpa akun login; tabel `positions`; `users.email`, `password_hash`, `role` boleh NULL; endpoint `/positions` dan `PATCH /staff/:id/access`; aturan staf berriwayat absensi tidak dihapus; status absensi diperbarui (pembatasan percobaan PIN sudah ada); task S3-28 s.d. S3-32. Header versi tetap 1.2 sampai usulan disetujui | Tim Computing Project |
 
 ---
 
