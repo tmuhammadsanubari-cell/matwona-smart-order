@@ -136,6 +136,10 @@ model Outlet {
   telegramChatId     String?  @map("telegram_chat_id") @db.VarChar(64)
   whatsappWebhookUrl String?  @map("whatsapp_webhook_url") @db.VarChar(500)
   printerStations    Json?    @map("printer_stations")
+  /// Konten halaman publik (landing page) yang dapat diubah admin.
+  landingContent     Json?    @map("landing_content")
+  /// Jadwal shift dan aturan toleransi keterlambatan absensi staf.
+  attendanceConfig   Json?    @map("attendance_config")
   createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz
   updatedAt          DateTime @updatedAt @map("updated_at") @db.Timestamptz
 
@@ -176,6 +180,12 @@ model User {
   totpLastStep      Int?     @map("totp_last_step")
   /// Hash SHA-256 kode pemulihan 2FA yang belum dipakai.
   totpRecoveryCodes String[] @default([]) @map("totp_recovery_codes")
+  /// Jadwal shift default & tarif kompensasi untuk estimasi rekap gaji absensi (IDR).
+  defaultShiftId    String?  @map("default_shift_id") @db.VarChar(40)
+  hourlyRate        Int?     @map("hourly_rate")
+  dailyRate         Int?     @map("daily_rate")
+  monthlySalary     Int?     @map("monthly_salary")
+  latePenaltyPerMin Int?     @map("late_penalty_per_min")
   createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz
   updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz
 
@@ -496,18 +506,34 @@ model RecommendationEvent {
 }
 
 model StaffAttendance {
-  id         String    @id @default(uuid()) @db.Uuid
-  outletId   String    @map("outlet_id") @db.Uuid
-  userId     String    @map("user_id") @db.Uuid
-  clockInAt  DateTime  @default(now()) @map("clock_in_at") @db.Timestamptz
-  clockOutAt DateTime? @map("clock_out_at") @db.Timestamptz
-  note       String?   @db.VarChar(200)
-  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  id                String    @id @default(uuid()) @db.Uuid
+  outletId          String    @map("outlet_id") @db.Uuid
+  /// Nullable agar riwayat absensi tetap tersimpan bila akun staf dihapus (ON DELETE SET NULL).
+  userId            String?   @map("user_id") @db.Uuid
+  staffNameSnapshot String    @default("") @map("staff_name_snapshot") @db.VarChar(100)
+  staffRoleSnapshot UserRole  @default(CASHIER) @map("staff_role_snapshot")
+  /// Tanggal absensi (YYYY-MM-DD WIB) untuk pengelompokan bulanan & izin/cuti.
+  attendanceDate    String?   @map("attendance_date") @db.VarChar(10)
+  /// PRESENT | LATE | PERMIT | SICK | LEAVE | ABSENT
+  status            String    @default("PRESENT") @db.VarChar(20)
+  shiftName         String?   @map("shift_name") @db.VarChar(60)
+  scheduledStart    String?   @map("scheduled_start") @db.VarChar(5)
+  scheduledEnd      String?   @map("scheduled_end") @db.VarChar(5)
+  lateMinutes       Int       @default(0) @map("late_minutes") @db.SmallInt
+  clockInAt         DateTime  @default(now()) @map("clock_in_at") @db.Timestamptz
+  clockOutAt        DateTime? @map("clock_out_at") @db.Timestamptz
+  note              String?   @db.VarChar(200)
+  editedByUserId    String?   @map("edited_by_user_id") @db.Uuid
+  editedByName      String?   @map("edited_by_name") @db.VarChar(100)
+  editedAt          DateTime? @map("edited_at") @db.Timestamptz
+  editReason        String?   @map("edit_reason") @db.VarChar(200)
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz
 
   outlet Outlet @relation(fields: [outletId], references: [id])
-  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user   User?  @relation(fields: [userId], references: [id], onDelete: SetNull)
 
   @@index([outletId, clockInAt])
+  @@index([outletId, attendanceDate])
   @@index([userId, clockInAt])
   @@map("staff_attendances")
 }

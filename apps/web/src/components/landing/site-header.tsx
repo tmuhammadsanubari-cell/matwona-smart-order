@@ -3,9 +3,9 @@
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { Logo } from '@/components/ui/logo';
-import { OUTLET } from '@/lib/outlet-info';
 import { Awning } from './awning';
 import { CloseIcon, MenuIcon } from './icons';
+import { useLandingContent, useOutletView } from './outlet-data';
 
 const LINKS = [
   { href: '/menu', label: 'Menu' },
@@ -17,6 +17,8 @@ const LINKS = [
 /** Menu navigasi layar penuh di HP. Dialog modal bawaan: Escape menutup dan fokus terjaga. */
 function NavOverlay({ onClose }: { onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const content = useLandingContent();
+  const outlet = useOutletView();
 
   useEffect(() => {
     const dialog = ref.current!;
@@ -67,11 +69,11 @@ function NavOverlay({ onClose }: { onClose: () => void }) {
       </nav>
       <div className="mx-5 mt-7 flex flex-col gap-1.5 rounded-2xl bg-cream p-4 text-primary">
         <p className="text-xs font-extrabold tracking-widest">JAM BUKA</p>
-        <p className="text-xl font-extrabold">Senin – Minggu, {OUTLET.hours} WIB</p>
-        <p className="text-sm">{OUTLET.shortAddress}. Pesan lewat QR di meja.</p>
+        <p className="text-xl font-extrabold">Senin – Minggu, {outlet.hours} WIB</p>
+        <p className="text-sm">{outlet.shortAddress}. {content.infoStripNote}.</p>
       </div>
       <p className="mt-auto px-5 py-8 font-hand text-2xl leading-tight">
-        Two worlds. One table. Simply, makan.
+        {content.tagline}
       </p>
     </dialog>
   );
@@ -79,6 +81,7 @@ function NavOverlay({ onClose }: { onClose: () => void }) {
 
 export function SiteHeader() {
   const [open, setOpen] = useState(false);
+  const outlet = useOutletView();
 
   return (
     <>
@@ -96,10 +99,10 @@ export function SiteHeader() {
         </nav>
         <p className="hidden items-center gap-2 text-sm font-bold lg:flex">
           <span aria-hidden="true" className="size-2 rounded-full bg-accent" />
-          Buka hari ini {OUTLET.hours}
+          Buka hari ini {outlet.hours}
         </p>
         <a
-          href={OUTLET.whatsappUrl}
+          href={outlet.whatsappUrl}
           target="_blank"
           rel="noopener noreferrer"
           className="hidden min-h-11 items-center rounded-full bg-primary px-5 text-[15px] font-extrabold text-cream hover:bg-primary-hover md:inline-flex"

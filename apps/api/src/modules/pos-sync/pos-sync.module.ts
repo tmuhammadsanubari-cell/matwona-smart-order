@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { MenuModule } from '../menu/menu.module.js';
+import { RecommendationsModule } from '../recommendations/recommendations.module.js';
 import { MockOlseraAdapter } from './adapters/mock-olsera.adapter.js';
 import { OlseraCsvAdapter } from './adapters/olsera-csv.adapter.js';
 import { OlseraOpenApiProbeAdapter } from './adapters/olsera-openapi-probe.adapter.js';
@@ -13,7 +14,7 @@ import { OlseraTestService } from './olsera-test.service.js';
  * Menyediakan PosSyncAdapter sesuai env POS_SYNC_ADAPTER (olsera-csv | mock).
  */
 @Module({
-  imports: [MenuModule],
+  imports: [MenuModule, RecommendationsModule],
   controllers: [PosSyncController],
   providers: [
     PosSyncService,

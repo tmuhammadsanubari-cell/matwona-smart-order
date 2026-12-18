@@ -124,4 +124,168 @@ describe('AttendanceService (Absensi Staf PIN)', () => {
       message: expect.stringMatching(/sudah melakukan absen masuk/),
     });
   });
+
+  it('menghitung keterlambatan otomatis sesuai jadwal shift & toleransi menit (WIB)', async () => {
+    prisma.staffAttendance.create.mockImplementation(async ({ data }: any) => ({
+      id: 'att-late',
+      ...data,
+      clockOutAt: null,
+      user: { name: 'Kasir 1', role: 'CASHIER' },
+    }));
+
+    // Shift Pagi mulai 10:00 WIB (toleransi 10 mnt). 10:25 WIB = 03:25 UTC → terlambat 25 menit.
+    const lateRes = await service.clock(
+      outletId,
+      { userId, pin: '1234', action: 'IN', shiftId: 'pagi' },
+      new Date('2026-12-18T03:25:00Z'),
+    );
+    expect(lateRes.status).toBe('LATE');
+    expect(lateRes.lateMinutes).toBe(25);
+    expect(lateRes.shiftName).toBe('Shift Pagi');
+
+    // 10:05 WIB = 03:05 UTC (masih dalam toleransi 10 mnt) → tepat waktu.
+    const onTimeRes = await service.clock(
+      outletId,
+      { userId, pin: '1234', action: 'IN', shiftId: 'pagi' },
+      new Date('2026-12-18T03:05:00Z'),
+    );
+    expect(onTimeRes.status).toBe('PRESENT');
+    expect(onTimeRes.lateMinutes).toBe(0);
+  });
+
+  it('mencatat izin/cuti manual dan mengoreksi jam absensi dengan audit admin', async () => {
+    const admin = { id: 'admin-1', outletId, name: 'Owner Matwona', email: 'owner@matwona.com', role: 'ADMIN' as const };
+    prisma.staffAttendance.create.mockImplementation(async ({ data }: any) => ({
+      id: 'att-permit',
+      ...data,
+      user: { name: 'Kasir 1', role: 'CASHIER' },
+    }));
+
+    const permit = await service.createManual(outletId, admin, {
+      userId,
+      attendanceDate: '2026-12-18',
+      status: 'SICK',
+      note: 'Demam, ada surat dokter',
+    });
+    expect(permit.status).toBe('SICK');
+    expect(permit.workMinutes).toBe(0);
+    expect(permit.editedByName).toBe('Owner Matwona');
+
+    prisma.staffAttendance.findFirst.mockResolvedValueOnce({
+      id: 'att-1',
+      userId,
+      staffNameSnapshot: 'Kasir 1',
+      staffRoleSnapshot: 'CASHIER',
+      attendanceDate: '2026-12-18',
+      status: 'PRESENT',
+      shiftName: 'Shift Pagi',
+      scheduledStart: '10:00',
+      scheduledEnd: '16:00',
+      lateMinutes: 0,
+      clockInAt: new Date('2026-12-18T03:00:00Z'),
+      clockOutAt: null,
+      note: null,
+      user: { name: 'Kasir 1', role: 'CASHIER' },
+    });
+    prisma.staffAttendance.update.mockImplementationOnce(async ({ data }: any) => ({
+      id: 'att-1',
+      userId,
+      staffNameSnapshot: 'Kasir 1',
+      staffRoleSnapshot: 'CASHIER',
+      ...data,
+      user: { name: 'Kasir 1', role: 'CASHIER' },
+    }));
+
+    const corrected = await service.correctRecord(outletId, 'att-1', admin, {
+      clockOutAt: '2026-12-18T16:30:00+07:00',
+      editReason: 'Lupa absen pulang saat tutup',
+    });
+    expect(corrected.workMinutes).toBe(390);
+    expect(corrected.editReason).toBe('Lupa absen pulang saat tutup');
+    expect(corrected.editedByName).toBe('Owner Matwona');
+  });
+
+  it('menghitung rekap bulanan, estimasi gaji, menjaga arsip staf terhapus, dan ekspor CSV aman', async () => {
+    prisma.user.findMany.mockResolvedValueOnce([
+      {
+        id: userId,
+        name: 'Kasir 1',
+        role: 'CASHIER',
+        defaultShiftId: 'pagi',
+        hourlyRate: 15_000,
+        dailyRate: 50_000,
+        monthlySalary: 1_000_000,
+        latePenaltyPerMin: 1_000,
+      },
+    ]);
+    prisma.staffAttendance.findMany.mockResolvedValueOnce([
+      {
+        id: 'a1',
+        userId,
+        staffNameSnapshot: 'Kasir 1',
+        staffRoleSnapshot: 'CASHIER',
+        attendanceDate: '2026-12-10',
+        status: 'LATE',
+        shiftName: 'Shift Pagi',
+        scheduledStart: '10:00',
+        scheduledEnd: '16:00',
+        lateMinutes: 20,
+        clockInAt: new Date('2026-12-10T03:20:00Z'),
+        clockOutAt: new Date('2026-12-10T09:20:00Z'), // 6 jam = 360 mnt
+        note: '=SUM(A1:A2)',
+        user: { name: 'Kasir 1', role: 'CASHIER' },
+      },
+      {
+        id: 'a2',
+        userId: null, // Akun staf sudah dihapus, snapshot tetap utuh
+        staffNameSnapshot: 'Eks Kasir',
+        staffRoleSnapshot: 'CASHIER',
+        attendanceDate: '2026-12-11',
+        status: 'PRESENT',
+        shiftName: 'Shift Sore',
+        scheduledStart: '15:00',
+        scheduledEnd: '21:30',
+        lateMinutes: 0,
+        clockInAt: new Date('2026-12-11T08:00:00Z'),
+        clockOutAt: new Date('2026-12-11T14:00:00Z'), // 6 jam
+        note: null,
+        user: null,
+      },
+    ]);
+
+    const summary = await service.getSummary(outletId, { month: '2026-12' });
+    expect(summary.rows).toHaveLength(2);
+    const kasirRow = summary.rows.find((r) => r.userId === userId)!;
+    // base = 1_000_000 + 50_000*1 + 15_000*6 = 1_140_000; pot = 20*1_000 = 20_000; net = 1_120_000
+    expect(kasirRow.estimatedBasePay).toBe(1_140_000);
+    expect(kasirRow.lateDeduction).toBe(20_000);
+    expect(kasirRow.estimatedNetPay).toBe(1_120_000);
+
+    const deletedRow = summary.rows.find((r) => r.isDeletedUser)!;
+    expect(deletedRow.userName).toBe('Eks Kasir');
+    expect(deletedRow.presentDays).toBe(1);
+
+    // Ekspor CSV log memastikan BOM + formula injection dinetralkan
+    prisma.staffAttendance.findMany.mockResolvedValueOnce([
+      {
+        id: 'a1',
+        userId,
+        staffNameSnapshot: 'Kasir 1',
+        staffRoleSnapshot: 'CASHIER',
+        attendanceDate: '2026-12-10',
+        status: 'LATE',
+        shiftName: 'Shift Pagi',
+        scheduledStart: '10:00',
+        scheduledEnd: '16:00',
+        lateMinutes: 20,
+        clockInAt: new Date('2026-12-10T03:20:00Z'),
+        clockOutAt: new Date('2026-12-10T09:20:00Z'),
+        note: '=SUM(A1:A2)',
+        user: { name: 'Kasir 1', role: 'CASHIER' },
+      },
+    ]);
+    const csv = await service.exportCsv(outletId, { type: 'logs', from: '2026-12-01', to: '2026-12-31' });
+    expect(csv.content.startsWith('\uFEFF')).toBe(true);
+    expect(csv.content).toContain("'=SUM(A1:A2)");
+  });
 });

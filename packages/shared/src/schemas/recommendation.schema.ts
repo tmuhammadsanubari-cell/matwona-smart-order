@@ -19,3 +19,31 @@ export const recommendationEventBatchSchema = z.object({
 
 export type RecommendationEventItem = z.infer<typeof recommendationEventItemSchema>;
 export type RecommendationEventBatchInput = z.infer<typeof recommendationEventBatchSchema>;
+
+export interface RecommendationSyncStatusDto {
+  recoOnline: boolean;
+  windowDays: number;
+  minBasketsRequired: number;
+  totalPaidOrders: number;
+  digitalOrders: number;
+  olseraImportOrders: number;
+  multiItemBaskets: number;
+  activeMenuItems: number;
+  archivedOrderItemsCount: number;
+  unsyncedOrders: number;
+  needsSync: boolean;
+  readyForFpGrowth: boolean;
+  lastTrainedAt: string | null;
+  activeModelVersion: string | null;
+  activeRulesCount: number;
+}
+
+export interface RecommendationSyncResultDto {
+  synced: boolean;
+  trained: boolean;
+  status: 'TRAINED' | 'CACHE_SYNCED_ONLY' | 'FAILED';
+  ruleCount: number;
+  basketsCount: number;
+  modelVersion: string | null;
+  message: string;
+}

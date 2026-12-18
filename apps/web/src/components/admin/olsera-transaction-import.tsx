@@ -3,7 +3,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { formatRupiah } from 'shared';
-import type { PosSyncRowError, TransactionPreviewDto } from 'shared';
+import type { PosSyncRowError, RecommendationSyncResultDto, TransactionPreviewDto } from 'shared';
 import { Badge, Button, cx } from '@/components/ui';
 import { ApiClientError } from '@/lib/api';
 import { staffFetch } from '@/lib/staff-api';
@@ -15,6 +15,7 @@ interface ImportResult {
   importedCount: number;
   skippedCount: number;
   errors: PosSyncRowError[];
+  aiSync?: RecommendationSyncResultDto;
 }
 
 const errorText = (error: unknown, fallback: string) => (error instanceof ApiClientError ? error.message : fallback);
@@ -96,6 +97,7 @@ export function TransactionImportPanel() {
       preview.reset();
       refreshHistory();
       void queryClient.invalidateQueries({ queryKey: ['analytics'] });
+      void queryClient.invalidateQueries({ queryKey: ['reco'] });
     },
   });
 
@@ -146,6 +148,14 @@ export function TransactionImportPanel() {
               text: `${importing.data.importedCount} transaksi diimpor, ${importing.data.skippedCount} dilewati karena sudah ada.`,
             }}
           />
+          {importing.data.aiSync && (
+            <AdminNotice
+              notice={{
+                tone: importing.data.aiSync.synced ? 'success' : 'error',
+                text: `Sinkronisasi AI: ${importing.data.aiSync.message}`,
+              }}
+            />
+          )}
           <RowErrors errors={importing.data.errors} />
         </>
       )}

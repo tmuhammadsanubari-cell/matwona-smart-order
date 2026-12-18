@@ -23,6 +23,48 @@ beforeEach(() => {
     if (custom !== undefined) return custom;
     if (path === '/staff') return [kasir];
     if (path === '/attendance/staff-options') return [];
+    if (path === '/attendance/config') {
+      return {
+        shifts: [{ id: 'pagi', name: 'Shift Pagi', startTime: '10:00', endTime: '16:00' }],
+        lateGraceMinutes: 10,
+      };
+    }
+    if (path.startsWith('/attendance/summary?')) {
+      return {
+        from: '2026-12-01',
+        to: '2026-12-31',
+        totalShifts: 1,
+        totalWorkMinutes: 360,
+        totalLateMinutes: 15,
+        totalEstimatedPay: 1_200_000,
+        rows: [
+          {
+            key: 'u2',
+            userId: 'u2',
+            userName: 'Kasir 1',
+            userRole: 'CASHIER',
+            isDeletedUser: false,
+            defaultShiftId: 'pagi',
+            presentDays: 0,
+            lateDays: 1,
+            permitDays: 0,
+            sickDays: 0,
+            leaveDays: 0,
+            absentDays: 0,
+            openShifts: 0,
+            totalWorkMinutes: 360,
+            totalLateMinutes: 15,
+            hourlyRate: null,
+            dailyRate: null,
+            monthlySalary: 1_200_000,
+            latePenaltyPerMin: null,
+            estimatedBasePay: 1_200_000,
+            lateDeduction: 0,
+            estimatedNetPay: 1_200_000,
+          },
+        ],
+      };
+    }
     if (path.startsWith('/attendance?')) return [];
     throw new Error(`unexpected ${path}`);
   });
@@ -125,5 +167,19 @@ describe('Admin kelola staf (FR-021)', () => {
     await row();
     fireEvent.change(screen.getByLabelText('Staf'), { target: { value: 'u2' } });
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringMatching(/\/attendance\?.*userId=u2/)));
+  });
+
+  it('admin bisa mengatur shift & gaji staf serta membuka tab Rekap Bulanan & Gaji', async () => {
+    handler = (path, init) => (path === '/staff/u2/compensation' && init?.method === 'PATCH' ? kasir : undefined);
+    renderPage();
+    fireEvent.click(within(await row()).getByRole('button', { name: 'Shift & Gaji' }));
+    const sheet = screen.getByRole('dialog', { name: /Shift & Tarif Gaji/ });
+    fireEvent.change(within(sheet).getByLabelText('Gaji Pokok / Bulan (Rp)'), { target: { value: '2500000' } });
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Simpan Shift & Gaji' }));
+
+    expect(await screen.findByText('Shift & tarif gaji Kasir 1 diperbarui.')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Rekap Bulanan & Gaji' }));
+    expect(await screen.findByText('Total Estimasi Gaji')).toBeTruthy();
   });
 });

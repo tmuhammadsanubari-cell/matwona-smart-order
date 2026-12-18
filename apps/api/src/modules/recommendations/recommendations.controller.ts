@@ -15,6 +15,8 @@ import {
   type ApiSuccess,
   type AuthUser,
   type RecommendationEventBatchInput,
+  type RecommendationSyncResultDto,
+  type RecommendationSyncStatusDto,
 } from 'shared';
 import { z } from 'zod';
 import { Public, Roles } from '../../common/decorators/auth.decorators.js';
@@ -62,6 +64,21 @@ export class RecommendationsController {
   ): Promise<ApiSuccess<unknown>> {
     const stats = await this.recoService.getPerformanceStats(user.outletId, days);
     return { success: true, data: stats };
+  }
+
+  @Roles('ADMIN')
+  @Get('sync-status')
+  async getSyncStatus(@CurrentUser() user: AuthUser): Promise<ApiSuccess<RecommendationSyncStatusDto>> {
+    const status = await this.recoService.getSyncStatus(user.outletId);
+    return { success: true, data: status };
+  }
+
+  @Roles('ADMIN')
+  @Post('sync')
+  @HttpCode(HttpStatus.OK)
+  async syncData(@CurrentUser() user: AuthUser): Promise<ApiSuccess<RecommendationSyncResultDto>> {
+    const result = await this.recoService.syncData(user.outletId);
+    return { success: true, data: result };
   }
 
   @Roles('ADMIN')

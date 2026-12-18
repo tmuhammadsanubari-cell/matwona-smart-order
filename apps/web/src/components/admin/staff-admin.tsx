@@ -2,8 +2,15 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
-import { createStaffSchema, resetStaffPasswordSchema } from 'shared';
-import type { CreateStaffInput } from 'shared';
+import {
+  createStaffSchema,
+  DEFAULT_ATTENDANCE_CONFIG,
+  resetStaffPasswordSchema,
+  staffCompensationSchema,
+  type AttendanceConfigDto,
+  type CreateStaffInput,
+  type StaffCompensationInput,
+} from 'shared';
 import { Badge, BottomSheet, Button, Card, Input } from '@/components/ui';
 import { ApiClientError } from '@/lib/api';
 import { staffFetch } from '@/lib/staff-api';
@@ -19,6 +26,11 @@ export interface StaffUser {
   isActive: boolean;
   mfaEnabled?: boolean;
   mustChangePassword?: boolean;
+  defaultShiftId?: string | null;
+  hourlyRate?: number | null;
+  dailyRate?: number | null;
+  monthlySalary?: number | null;
+  latePenaltyPerMin?: number | null;
   lastLoginAt: string | null;
   createdAt: string;
 }
@@ -162,12 +174,148 @@ function ResetPasswordSheet({ user, onClose, onDone }: { user: StaffUser; onClos
   );
 }
 
+function CompensationSheet({
+  user,
+  shifts,
+  onClose,
+  onDone,
+}: {
+  user: StaffUser;
+  shifts: AttendanceConfigDto['shifts'];
+  onClose: () => void;
+  onDone: () => void;
+}) {
+  const [defaultShiftId, setDefaultShiftId] = useState(user.defaultShiftId ?? '');
+  const [monthlySalary, setMonthlySalary] = useState(user.monthlySalary != null ? String(user.monthlySalary) : '');
+  const [dailyRate, setDailyRate] = useState(user.dailyRate != null ? String(user.dailyRate) : '');
+  const [hourlyRate, setHourlyRate] = useState(user.hourlyRate != null ? String(user.hourlyRate) : '');
+  const [latePenaltyPerMin, setLatePenaltyPerMin] = useState(
+    user.latePenaltyPerMin != null ? String(user.latePenaltyPerMin) : '',
+  );
+  const [validationError, setValidationError] = useState<string | null>(null);
+
+  const mutation = useMutation({
+    mutationFn: (payload: StaffCompensationInput) =>
+      staffFetch<StaffUser>(`/staff/${user.id}/compensation`, {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      }),
+    onSuccess: onDone,
+  });
+
+  const toIntOrNull = (val: string) => {
+    const trimmed = val.trim();
+    if (!trimmed) return null;
+    const num = Number(trimmed);
+    return Number.isFinite(num) ? Math.round(num) : NaN;
+  };
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    const payload = {
+      defaultShiftId: defaultShiftId || null,
+      monthlySalary: toIntOrNull(monthlySalary),
+      dailyRate: toIntOrNull(dailyRate),
+      hourlyRate: toIntOrNull(hourlyRate),
+      latePenaltyPerMin: toIntOrNull(latePenaltyPerMin),
+    };
+    const parsed = staffCompensationSchema.safeParse(payload);
+    if (!parsed.success) {
+      setValidationError(parsed.error.issues[0]?.message ?? 'Nilai tarif tidak valid.');
+      return;
+    }
+    setValidationError(null);
+    mutation.mutate(parsed.data);
+  };
+
+  return (
+    <BottomSheet open onClose={onClose} title={`Shift & Tarif Gaji · ${user.name}`}>
+      <form onSubmit={submit} noValidate className="flex flex-col gap-3">
+        <p className="text-xs text-muted">
+          Dipakai untuk menentukan shift bawaan saat absen PIN dan menghitung estimasi gaji di tab Rekap Bulanan. Isi skema yang berlaku (boleh kombinasi).
+        </p>
+
+        <label className="flex flex-col gap-1.5 text-sm font-bold text-ink">
+          Jadwal Shift Bawaan
+          <select
+            value={defaultShiftId}
+            onChange={(e) => setDefaultShiftId(e.target.value)}
+            className={SELECT}
+          >
+            <option value="">Otomatis (sesuai jam absen)</option>
+            {shifts.map((shift) => (
+              <option key={shift.id} value={shift.id}>
+                {shift.name} ({shift.startTime}–{shift.endTime} WIB)
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Input
+            label="Gaji Pokok / Bulan (Rp)"
+            type="number"
+            min={0}
+            placeholder="0"
+            value={monthlySalary}
+            onChange={(e) => setMonthlySalary(e.target.value)}
+          />
+          <Input
+            label="Tarif per Shift / Hari (Rp)"
+            type="number"
+            min={0}
+            placeholder="0"
+            value={dailyRate}
+            onChange={(e) => setDailyRate(e.target.value)}
+          />
+          <Input
+            label="Tarif per Jam (Rp)"
+            type="number"
+            min={0}
+            placeholder="0"
+            value={hourlyRate}
+            onChange={(e) => setHourlyRate(e.target.value)}
+          />
+          <Input
+            label="Potongan Telat / Menit (Rp)"
+            type="number"
+            min={0}
+            placeholder="0"
+            value={latePenaltyPerMin}
+            onChange={(e) => setLatePenaltyPerMin(e.target.value)}
+          />
+        </div>
+
+        {validationError && <AdminNotice notice={{ tone: 'error', text: validationError }} />}
+        {mutation.isError && (
+          <AdminNotice notice={{ tone: 'error', text: errorText(mutation.error, 'Gagal menyimpan shift & gaji.') }} />
+        )}
+
+        <div className="flex gap-2">
+          <Button type="button" variant="secondary" fullWidth onClick={onClose}>
+            Batal
+          </Button>
+          <Button type="submit" fullWidth loading={mutation.isPending}>
+            Simpan Shift &amp; Gaji
+          </Button>
+        </div>
+      </form>
+    </BottomSheet>
+  );
+}
+
 /** Kelola akun staf (FR-021) dan rekap absensi (FR-030). */
 export function StaffAdmin() {
   const queryClient = useQueryClient();
   const staffQuery = useQuery({ queryKey: ['staff'], queryFn: () => staffFetch<StaffUser[]>('/staff') });
+  const attendanceConfigQuery = useQuery({
+    queryKey: ['attendance-config'],
+    queryFn: () => staffFetch<AttendanceConfigDto>('/attendance/config'),
+    retry: false,
+  });
   const [adding, setAdding] = useState(false);
   const [resetting, setResetting] = useState<StaffUser | null>(null);
+  const [configuringPay, setConfiguringPay] = useState<StaffUser | null>(null);
   const [deleting, setDeleting] = useState<StaffUser | null>(null);
   const [resettingMfa, setResettingMfa] = useState<StaffUser | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
@@ -271,6 +419,9 @@ export function StaffAdmin() {
                         userName={u.name}
                         onSaved={() => setNotice({ tone: 'success', text: `PIN absensi ${u.name} diperbarui.` })}
                       />
+                      <Button variant="secondary" onClick={() => setConfiguringPay(u)}>
+                        Shift &amp; Gaji
+                      </Button>
                       <Button variant="secondary" onClick={() => setResetting(u)}>
                         Reset Password
                       </Button>
@@ -313,6 +464,20 @@ export function StaffAdmin() {
           }}
         />
       )}
+      {configuringPay && (
+        <CompensationSheet
+          user={configuringPay}
+          shifts={attendanceConfigQuery.data?.shifts ?? DEFAULT_ATTENDANCE_CONFIG.shifts}
+          onClose={() => setConfiguringPay(null)}
+          onDone={() => {
+            setNotice({ tone: 'success', text: `Shift & tarif gaji ${configuringPay.name} diperbarui.` });
+            setConfiguringPay(null);
+            reload();
+            void queryClient.invalidateQueries({ queryKey: ['admin-attendance-summary'] });
+            void queryClient.invalidateQueries({ queryKey: ['attendance-staff-options'] });
+          }}
+        />
+      )}
       <ConfirmSheet
         open={deleting !== null}
         title={`Hapus akun ${deleting?.name ?? ''}?`}
@@ -325,7 +490,7 @@ export function StaffAdmin() {
           remove.reset();
         }}
       >
-        <p className="text-sm">Akun yang dihapus tidak bisa dikembalikan. Untuk menghentikan akses sementara, pakai Nonaktifkan.</p>
+        <p className="text-sm">Akun yang dihapus tidak bisa dikembalikan, namun riwayat absensi tetap tersimpan sebagai arsip. Untuk menghentikan akses sementara, pakai Nonaktifkan.</p>
       </ConfirmSheet>
       <ConfirmSheet
         open={resettingMfa !== null}

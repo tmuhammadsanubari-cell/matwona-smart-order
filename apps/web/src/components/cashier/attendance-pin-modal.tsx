@@ -2,7 +2,12 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import type { StaffAttendanceDto, StaffPinOptionDto } from 'shared';
+import {
+  DEFAULT_ATTENDANCE_CONFIG,
+  type AttendanceConfigDto,
+  type StaffAttendanceDto,
+  type StaffPinOptionDto,
+} from 'shared';
 import { ApiClientError } from '@/lib/api';
 import { staffFetch } from '@/lib/staff-api';
 import { Badge, Button, Input, toast } from '@/components/ui';
@@ -17,6 +22,7 @@ const KEYPAD_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'C', '0', '⌫
 export function AttendancePinModal({ open, onClose }: AttendancePinModalProps) {
   const queryClient = useQueryClient();
   const [selectedUserId, setSelectedUserId] = useState<string>('');
+  const [selectedShiftId, setSelectedShiftId] = useState<string>('');
   const [pin, setPin] = useState('');
   const [note, setNote] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -29,8 +35,15 @@ export function AttendancePinModal({ open, onClose }: AttendancePinModalProps) {
     retry: false,
   });
 
+  const configQuery = useQuery({
+    queryKey: ['attendance-config'],
+    queryFn: () => staffFetch<AttendanceConfigDto>('/attendance/config'),
+    enabled: open,
+    retry: false,
+  });
+
   const clockMutation = useMutation({
-    mutationFn: (payload: { userId: string; pin: string; action: 'IN' | 'OUT'; note?: string }) =>
+    mutationFn: (payload: { userId: string; pin: string; action: 'IN' | 'OUT'; shiftId?: string; note?: string }) =>
       staffFetch<StaffAttendanceDto>('/attendance/clock', {
         method: 'POST',
         body: JSON.stringify(payload),
@@ -40,9 +53,11 @@ export function AttendancePinModal({ open, onClose }: AttendancePinModalProps) {
       setNote('');
       setErrorMsg(null);
       setLastRecord(record);
-      toast(`${record.userName} berhasil absen ${vars.action === 'IN' ? 'MASUK' : 'PULANG'}`);
+      const lateSuffix = vars.action === 'IN' && record.lateMinutes > 0 ? ` (terlambat ${record.lateMinutes} mnt)` : '';
+      toast(`${record.userName} berhasil absen ${vars.action === 'IN' ? 'MASUK' : 'PULANG'}${lateSuffix}`);
       void queryClient.invalidateQueries({ queryKey: ['attendance-staff-options'] });
       void queryClient.invalidateQueries({ queryKey: ['admin-attendance-logs'] });
+      void queryClient.invalidateQueries({ queryKey: ['admin-attendance-summary'] });
     },
     onError: (err) => {
       const message = err instanceof ApiClientError ? err.message : 'Gagal mencatat absensi.';
@@ -54,6 +69,12 @@ export function AttendancePinModal({ open, onClose }: AttendancePinModalProps) {
 
   const staffList = staffQuery.data ?? [];
   const activeUser = staffList.find((s) => s.id === selectedUserId) ?? staffList[0];
+  const shifts = configQuery.data?.shifts ?? DEFAULT_ATTENDANCE_CONFIG.shifts;
+  const effectiveShiftId =
+    selectedShiftId ||
+    (activeUser?.defaultShiftId && shifts.some((s) => s.id === activeUser.defaultShiftId)
+      ? activeUser.defaultShiftId
+      : shifts[0]?.id ?? '');
 
   const handleKeypad = (key: (typeof KEYPAD_KEYS)[number]) => {
     setErrorMsg(null);
@@ -79,6 +100,7 @@ export function AttendancePinModal({ open, onClose }: AttendancePinModalProps) {
       userId: activeUser.id,
       pin,
       action,
+      ...(action === 'IN' && effectiveShiftId ? { shiftId: effectiveShiftId } : {}),
       ...(note.trim() ? { note: note.trim() } : {}),
     });
   };
@@ -104,7 +126,7 @@ export function AttendancePinModal({ open, onClose }: AttendancePinModalProps) {
               Absensi Karyawan (PIN)
             </h2>
             <p className="mt-0.5 text-xs text-muted">
-              Pilih nama staf lalu masukkan PIN 4–6 digit untuk absen masuk atau pulang.
+              Pilih nama staf, jadwal shift, lalu masukkan PIN 4–6 digit untuk absen masuk atau pulang.
             </p>
           </div>
           <Button type="button" variant="ghost" onClick={onClose}>
@@ -113,11 +135,20 @@ export function AttendancePinModal({ open, onClose }: AttendancePinModalProps) {
         </div>
 
         {lastRecord && (
-          <div className="mt-3 rounded-card border border-primary/25 bg-success-soft px-3.5 py-2.5 text-xs text-primary-hover">
-            Tercatat untuk <span className="font-bold">{lastRecord.userName}</span>:{' '}
+          <div
+            className={`mt-3 rounded-card border px-3.5 py-2.5 text-xs ${
+              lastRecord.lateMinutes > 0 && !lastRecord.clockOutAt
+                ? 'border-warning/40 bg-warning-soft text-warning'
+                : 'border-primary/25 bg-success-soft text-primary-hover'
+            }`}
+          >
+            Tercatat untuk <span className="font-bold">{lastRecord.userName}</span>
+            {lastRecord.shiftName ? ` (${lastRecord.shiftName})` : ''}:{' '}
             {lastRecord.clockOutAt
               ? `Pulang pukul ${formatTime(lastRecord.clockOutAt)} WIB`
-              : `Masuk pukul ${formatTime(lastRecord.clockInAt)} WIB`}
+              : `Masuk pukul ${formatTime(lastRecord.clockInAt)} WIB${
+                  lastRecord.lateMinutes > 0 ? ` · Terlambat ${lastRecord.lateMinutes} menit` : ' · Tepat waktu'
+                }`}
           </div>
         )}
 
@@ -143,6 +174,7 @@ export function AttendancePinModal({ open, onClose }: AttendancePinModalProps) {
                 value={activeUser?.id ?? ''}
                 onChange={(e) => {
                   setSelectedUserId(e.target.value);
+                  setSelectedShiftId('');
                   setPin('');
                   setNote('');
                   setErrorMsg(null);
@@ -159,9 +191,11 @@ export function AttendancePinModal({ open, onClose }: AttendancePinModalProps) {
 
               {activeUser && (
                 <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <Badge tone={activeUser.clockedIn ? 'success' : 'neutral'}>
-                      {activeUser.clockedIn ? 'Sedang Shift (Masuk)' : 'Belum Absen Masuk'}
+                      {activeUser.clockedIn
+                        ? `Sedang Shift${activeUser.activeShiftName ? ` (${activeUser.activeShiftName})` : ''}`
+                        : 'Belum Absen Masuk'}
                     </Badge>
                     {!activeUser.hasPin && <Badge tone="warning">PIN Belum Diatur</Badge>}
                   </div>
@@ -171,6 +205,26 @@ export function AttendancePinModal({ open, onClose }: AttendancePinModalProps) {
                 </div>
               )}
             </div>
+
+            {activeUser && !activeUser.clockedIn && shifts.length > 0 && (
+              <div>
+                <label htmlFor="attendance-shift-select" className="text-xs font-bold text-muted">
+                  Jadwal Shift
+                </label>
+                <select
+                  id="attendance-shift-select"
+                  value={effectiveShiftId}
+                  onChange={(e) => setSelectedShiftId(e.target.value)}
+                  className="mt-1 min-h-11 w-full rounded-control border-[1.5px] border-line-strong bg-surface px-3 text-sm font-semibold text-ink focus:border-primary focus:outline-none"
+                >
+                  {shifts.map((shift) => (
+                    <option key={shift.id} value={shift.id}>
+                      {shift.name} ({shift.startTime}–{shift.endTime} WIB)
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             <div>
               <Input

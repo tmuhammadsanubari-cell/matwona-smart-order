@@ -183,4 +183,31 @@ describe('OutletService (FR-026, FR-028, FR-029)', () => {
     expect(await scheduler.tick(new Date('2026-12-09T04:30:00Z'))).toBe(0);
     expect(realtime.stockReminder).toHaveBeenCalledTimes(1);
   });
+
+  it('getLandingContent & updateLandingContent mengelola konten landing page dan menyinkronkan kolom outlet', async () => {
+    const { service, prisma, publicMenu } = setup();
+    const initial = await service.getLandingContent('out-1');
+    expect(initial.heroTitle).toBe('Simply, makan tuna.');
+
+    const updated = await service.updateLandingContent('out-1', {
+      heroTitle: 'Tuna Segar Setiap Hari.',
+      openingHoursLabel: '10.00–22.00',
+      whatsappNumber: '0851-3983-9347',
+      tiktokHandle: '@matwona.bdg',
+      tiktokUrl: 'https://www.tiktok.com/@matwona.bdg',
+    });
+
+    expect(updated.heroTitle).toBe('Tuna Segar Setiap Hari.');
+    expect(updated.whatsappNumber).toBe('6285139839347');
+    expect(updated.tiktokHandle).toBe('@matwona.bdg');
+    expect(prisma.outlet.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          phoneWhatsapp: '6285139839347',
+          landingContent: expect.objectContaining({ heroTitle: 'Tuna Segar Setiap Hari.' }),
+        }),
+      }),
+    );
+    expect(publicMenu.invalidate).toHaveBeenCalledWith('out-1');
+  });
 });

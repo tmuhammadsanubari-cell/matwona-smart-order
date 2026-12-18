@@ -1,8 +1,11 @@
-import { Body, Controller, Get, Inject, Param, Patch, Post } from '@nestjs/common';
-import { outletSettingsUpdateSchema } from 'shared';
+import { Body, Controller, Get, Inject, Param, Patch, Post, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { landingContentUpdateSchema, MENU_IMAGE_MAX_BYTES, outletSettingsUpdateSchema } from 'shared';
 import type {
   ApiSuccess,
   AuthUser,
+  LandingContentDto,
+  LandingContentUpdateInput,
   OutletSettingsDto,
   OutletSettingsUpdateInput,
   PrintStationResult,
@@ -75,5 +78,30 @@ export class OutletController {
     @Body(new ZodValidationPipe(testPrinterBodySchema)) body: { stationId: string },
   ): Promise<ApiSuccess<PrintStationResult>> {
     return { success: true, data: await this.outlet.testPrinter(user.outletId, body.stationId) };
+  }
+
+  @Roles('ADMIN')
+  @Get('landing')
+  async getLanding(@CurrentUser() user: AuthUser): Promise<ApiSuccess<LandingContentDto>> {
+    return { success: true, data: await this.outlet.getLandingContent(user.outletId) };
+  }
+
+  @Roles('ADMIN')
+  @Patch('landing')
+  async updateLanding(
+    @CurrentUser() user: AuthUser,
+    @Body(new ZodValidationPipe(landingContentUpdateSchema)) body: LandingContentUpdateInput,
+  ): Promise<ApiSuccess<LandingContentDto>> {
+    return { success: true, data: await this.outlet.updateLandingContent(user.outletId, body) };
+  }
+
+  @Roles('ADMIN')
+  @Post('landing/hero-image')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MENU_IMAGE_MAX_BYTES } }))
+  async uploadLandingHeroImage(
+    @CurrentUser() user: AuthUser,
+    @UploadedFile() file?: { buffer: Buffer; size: number },
+  ): Promise<ApiSuccess<{ heroImageUrl: string; landingContent: LandingContentDto }>> {
+    return { success: true, data: await this.outlet.uploadLandingHeroImage(user.outletId, file) };
   }
 }

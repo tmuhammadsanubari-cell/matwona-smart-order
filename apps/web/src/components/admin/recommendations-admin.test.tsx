@@ -12,6 +12,36 @@ vi.mock('@/lib/staff-api', async (importOriginal) => ({
 const fetchMock = vi.mocked(staffFetch);
 
 const data = (path: string) => {
+  if (path === '/recommendations/sync-status') {
+    return {
+      recoOnline: true,
+      windowDays: 180,
+      minBasketsRequired: 10,
+      totalPaidOrders: 50,
+      digitalOrders: 20,
+      olseraImportOrders: 30,
+      multiItemBaskets: 25,
+      activeMenuItems: 46,
+      archivedOrderItemsCount: 0,
+      unsyncedOrders: 4,
+      needsSync: true,
+      readyForFpGrowth: true,
+      lastTrainedAt: '2026-12-09T20:00:00Z',
+      activeModelVersion: 'fpgrowth-1',
+      activeRulesCount: 1,
+    };
+  }
+  if (path === '/recommendations/sync') {
+    return {
+      synced: true,
+      trained: true,
+      status: 'TRAINED',
+      ruleCount: 5,
+      basketsCount: 25,
+      modelVersion: 'fpg-20261218-130000',
+      message: 'Data AI tersinkronkan (25 keranjang). Model fpg-20261218-130000 aktif dengan 5 aturan rekomendasi.',
+    };
+  }
   if (path === '/recommendations/rules') {
     return [{ id: 'a', antecedentNames: ['Tuna Sambal Matah'], consequentName: 'Es Teh Manis', support: 0.12, confidence: 0.5, lift: 1.4 }];
   }
@@ -73,5 +103,15 @@ describe('Admin rekomendasi AI (FR-019, FR-022)', () => {
     renderPage();
     fireEvent.click(screen.getByRole('button', { name: 'Latih Ulang Model Sekarang' }));
     expect((await screen.findByRole('alert')).textContent).toBe('Reco service tidak dapat dijangkau.');
+  });
+
+  it('menampilkan status sinkronisasi data AI dan memicu sinkronisasi saat tombol diklik', async () => {
+    renderPage();
+    expect(await screen.findByText('Status Sinkronisasi Data AI')).toBeTruthy();
+    expect(screen.getByText('Layanan AI Online')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sinkronkan Data AI' }));
+    expect(await screen.findByText(/Data AI tersinkronkan \(25 keranjang\)/)).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledWith('/recommendations/sync', { method: 'POST' });
   });
 });

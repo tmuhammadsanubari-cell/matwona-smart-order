@@ -129,6 +129,157 @@ export interface OutletSettingsDto {
   printerStations: PrinterStationConfig[];
 }
 
+export const landingStepSchema = z.object({
+  title: z.string().trim().min(1, 'Judul wajib diisi').max(80),
+  text: z.string().trim().min(1, 'Deskripsi wajib diisi').max(260),
+});
+
+export const landingStoryPartSchema = z.object({
+  word: z.string().trim().min(1, 'Kata wajib diisi').max(30),
+  text: z.string().trim().min(1, 'Penjelasan wajib diisi').max(260),
+});
+
+export const landingFaqSchema = z.object({
+  question: z.string().trim().min(1, 'Pertanyaan wajib diisi').max(160),
+  answer: z.string().trim().min(1, 'Jawaban wajib diisi').max(500),
+});
+
+const safePublicUrl = (v: string) => {
+  const t = v.trim();
+  if (!t) return true;
+  if (t.startsWith('/') && !t.startsWith('//')) return true;
+  try {
+    const parsed = new URL(t);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+};
+
+const safeHttpsOnly = (v: string) => {
+  const t = v.trim();
+  if (!t) return true;
+  try {
+    const parsed = new URL(t);
+    return parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+};
+
+/** Konten landing page publik yang bisa diubah admin outlet (FR-012). */
+export const landingContentSchema = z.object({
+  outletName: z.string().trim().min(2, 'Nama outlet minimal 2 karakter').max(100),
+  heroKicker: z.string().trim().min(1).max(120),
+  heroTitle: z.string().trim().min(2, 'Judul hero minimal 2 karakter').max(120),
+  tagline: z.string().trim().min(2).max(150),
+  description: z.string().trim().min(10, 'Deskripsi minimal 10 karakter').max(500),
+  heroImageUrl: z
+    .string()
+    .trim()
+    .max(500)
+    .refine(safePublicUrl, 'URL foto hero harus berupa path lokal (/...) atau URL HTTP(S) yang valid.'),
+  heroImageAlt: z.string().trim().min(2).max(150),
+  infoStripNote: z.string().trim().min(1).max(100),
+  openingHoursLabel: z.string().trim().min(3).max(40),
+  address: z.string().trim().min(5).max(300),
+  shortAddress: z.string().trim().min(3).max(120),
+  locationHeading: z.string().trim().min(2).max(80),
+  locationNote: z.string().trim().max(200),
+  whatsappNumber: z.string().trim().min(8, 'Nomor WhatsApp tidak valid').max(25),
+  whatsappDisplay: z.string().trim().min(6).max(30),
+  whatsappMessage: z.string().trim().max(240),
+  mapsUrl: z.string().trim().max(500).refine(safeHttpsOnly, 'Tautan Google Maps harus HTTPS valid.'),
+  mapsEmbedUrl: z
+    .string()
+    .trim()
+    .max(600)
+    .refine(
+      (v) => !v || (safeHttpsOnly(v) && /^https:\/\/(www\.)?google\.com\/maps/i.test(v)),
+      'Embed peta harus berasal dari https://www.google.com/maps.',
+    ),
+  instagramHandle: z.string().trim().max(60),
+  instagramUrl: z.string().trim().max(300).refine(safeHttpsOnly, 'URL Instagram harus HTTPS valid.'),
+  tiktokHandle: z.string().trim().max(60).optional().default(''),
+  tiktokUrl: z.string().trim().max(300).refine(safeHttpsOnly, 'URL TikTok harus HTTPS valid.').optional().default(''),
+  orderHeading: z.string().trim().min(2).max(80),
+  orderSteps: z.array(landingStepSchema).min(1).max(6),
+  storyHeading: z.string().trim().min(2).max(80),
+  nameStory: z.array(landingStoryPartSchema).min(1).max(6),
+  kitchenStandards: z.array(landingStepSchema).min(1).max(8),
+  faqs: z.array(landingFaqSchema).min(1).max(12),
+});
+
+export type LandingContentDto = z.infer<typeof landingContentSchema>;
+export const landingContentUpdateSchema = landingContentSchema
+  .partial()
+  .refine((v) => Object.keys(v).length > 0, 'Tidak ada perubahan konten landing page.');
+export type LandingContentUpdateInput = z.infer<typeof landingContentUpdateSchema>;
+
+export const DEFAULT_LANDING_CONTENT: LandingContentDto = {
+  outletName: 'Matwona',
+  heroKicker: 'DAPUR TERBUKA · PALASARI 22, BANDUNG',
+  heroTitle: 'Simply, makan tuna.',
+  tagline: 'Two worlds. One table. Simply, makan.',
+  description:
+    'Tuna kualitas ekspor dan ayam kampung, dimasak dekat dengan orang yang memakannya. Rasa warung langganan, harga sehari-hari.',
+  heroImageUrl: '/menu/tuna-matah-reguler-hero.webp',
+  heroImageAlt: 'Matwona Sambal Matah Reguler',
+  infoStripNote: 'Pesan lewat QR di meja',
+  openingHoursLabel: '11.00–21.00',
+  address: 'Jl. Palasari No. 22, Malabar, Kec. Lengkong, Kota Bandung 40262',
+  shortAddress: 'Jl. Palasari No. 22, Bandung',
+  locationHeading: 'Mampir, yuk.',
+  locationNote: 'Cari papan hijau bertulisan Matwona.',
+  whatsappNumber: '6285139839347',
+  whatsappDisplay: '+62 851-3983-9347',
+  whatsappMessage: 'Halo Matwona, saya mau tanya info menu dan lokasi',
+  mapsUrl: 'https://share.google/PHQMnkG4VfUNKFSx1',
+  mapsEmbedUrl: 'https://www.google.com/maps?q=Matwona%2C%20Jl.%20Palasari%20No.%2022%2C%20Bandung&output=embed',
+  instagramHandle: '@matwona_',
+  instagramUrl: 'https://www.instagram.com/matwona_/',
+  tiktokHandle: '',
+  tiktokUrl: '',
+  orderHeading: 'Duduk, scan, makan.',
+  orderSteps: [
+    { title: 'Scan QR di meja', text: 'Pilih menu dan ukuran langsung dari HP kamu.' },
+    { title: 'Bayar di kasir', text: 'Ambil pager sambil menunggu pesanan dimasak.' },
+    { title: 'Ambil saat pager bunyi', text: 'Pesananmu siap diambil di dapur terbuka.' },
+  ],
+  storyHeading: 'Kenapa Ma-Two-Na?',
+  nameStory: [
+    { word: 'Ma', text: 'Makan. Hangat dan akrab, seperti warung langganan dekat rumah.' },
+    { word: 'Two', text: 'Dua dunia: tuna dari laut dan ayam kampung dari darat, di satu meja.' },
+    { word: 'Twona', text: 'Olahan tuna untuk sehari-hari: segar, tinggi protein, harga terjangkau.' },
+  ],
+  kitchenStandards: [
+    { title: 'Tuna segar di atas es', text: 'Dipotong setiap pagi dari pemasok ekspor.' },
+    { title: 'Panggangan arang', text: 'Aroma asap yang meresap ke serat daging.' },
+    { title: 'Sambal ulek dadakan', text: 'Matah serai dan dabu-dabu diracik tiap sesi.' },
+    { title: 'Telur barendo panas', text: 'Digoreng saat pesananmu masuk.' },
+  ],
+  faqs: [
+    {
+      question: 'Di mana lokasi outlet Matwona Bandung?',
+      answer: 'Matwona berlokasi di Jl. Palasari No. 22, Malabar, Kec. Lengkong, Kota Bandung, Jawa Barat 40262.',
+    },
+    {
+      question: 'Jam berapa Matwona Bandung buka?',
+      answer: 'Matwona buka setiap hari Senin sampai Minggu, mulai pukul 11.00 hingga 21.00 WIB.',
+    },
+    {
+      question: 'Menu andalan apa saja yang ada di Matwona?',
+      answer:
+        'Menu favorit kami antara lain olahan tuna segar kualitas ekspor (Sambal Matah, Sambal Dabu-Dabu, Lada Hitam), Bakmie Tuna dan Ayam Kampung, Paket Nasi Telur Barendo, serta aneka kopi dan minuman mulai Rp 13.000 per porsi.',
+    },
+    {
+      question: 'Bagaimana cara memesan di Matwona?',
+      answer:
+        'Datang langsung ke outlet kami di Jl. Palasari No. 22, scan kode QR yang ada di meja untuk memilih menu, lalu bayar di kasir sambil mengambil pager.',
+    },
+  ],
+};
+
 /** Informasi publik outlet untuk landing page & menu digital (tanpa kredensial/rahasia). */
 export interface PublicOutletInfoDto {
   id: string;
@@ -142,6 +293,7 @@ export interface PublicOutletInfoDto {
   longitude: number | null;
   openingHours: Record<string, unknown>;
   socialLinks: Record<string, unknown> | null;
+  landingContent?: LandingContentDto;
   qrisEnabled: boolean;
   serviceMode: ServiceMode;
 }

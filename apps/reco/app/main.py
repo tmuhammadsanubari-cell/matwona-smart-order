@@ -1,5 +1,6 @@
 from contextlib import asynccontextmanager
 from datetime import datetime
+import time
 from zoneinfo import ZoneInfo
 
 from fastapi import Depends, FastAPI, Header, HTTPException
@@ -9,8 +10,9 @@ from app.services.miner import Rule, recommend_for_cart
 from app.services.popularity import time_slot
 
 WIB = ZoneInfo("Asia/Jakarta")
+MIN_TRAINING_BASKETS = 10
 
-# Cache per outlet_id: (rules, popular_by_slot) — dikosongkan tiap jam agar popularitas segar.
+# Cache per outlet_id: (rules, popular_by_slot) — dikosongkan tiap jam atau saat /internal/sync dipanggil.
 _cache: dict[str, tuple[list[Rule], dict[str, list[str]]]] = {}
 
 
@@ -32,20 +34,24 @@ def _load_cache(outlet_id: str) -> tuple[list[Rule], dict[str, list[str]]]:
     return _cache[outlet_id]
 
 
-def _retrain_outlet(outlet_id: str) -> int:
-    """Retrain FP-Growth untuk satu outlet, kembalikan jumlah rule baru."""
+def _retrain_outlet(
+    outlet_id: str, timed_baskets: list[tuple[str, list[str]]] | None = None
+) -> tuple[int, int, str | None]:
+    """Retrain FP-Growth untuk satu outlet; kembalikan (rule_count, baskets_count, model_version)."""
     from app.db import load_baskets_with_time, save_training_result
     from app.services.evaluate import evaluate
     from app.services.miner import mine_rules
 
+    t0 = time.perf_counter()
     now = datetime.now(tz=WIB)
-    model_version = f"fpg-{now.strftime('%Y%m%d-%H%M')}"
+    model_version = f"fpg-{now.strftime('%Y%m%d-%H%M%S')}"
 
-    timed_baskets = load_baskets_with_time(
-        outlet_id, window_days=settings.reco_training_window_days
-    )
-    if len(timed_baskets) < 10:
-        return 0
+    if timed_baskets is None:
+        timed_baskets = load_baskets_with_time(
+            outlet_id, window_days=settings.reco_training_window_days
+        )
+    if len(timed_baskets) < MIN_TRAINING_BASKETS:
+        return (0, len(timed_baskets), None)
 
     metrics_obj = evaluate(
         timed_baskets,
@@ -54,18 +60,15 @@ def _retrain_outlet(outlet_id: str) -> int:
         min_confidence=settings.reco_min_confidence,
         min_lift=settings.reco_min_lift,
     )
-    train_baskets = [
-        b
-        for _, b in sorted(timed_baskets, key=lambda x: x[0])[
-            : int(len(timed_baskets) * (1 - settings.reco_holdout_ratio))
-        ]
-    ]
+    # Latih rule produksi dari seluruh keranjang terbaru setelah evaluasi holdout 80/20 selesai.
+    all_baskets = [b for _, b in sorted(timed_baskets, key=lambda x: x[0])]
     rules = mine_rules(
-        train_baskets,
+        all_baskets,
         min_support=settings.reco_min_support,
         min_confidence=settings.reco_min_confidence,
         min_lift=settings.reco_min_lift,
     )
+    duration_ms = int((time.perf_counter() - t0) * 1000)
     metrics_dict = {
         "hitRateAt3": metrics_obj.hit_rate_at_k,
         "precisionAt3": metrics_obj.precision_at_k,
@@ -80,9 +83,16 @@ def _retrain_outlet(outlet_id: str) -> int:
         "minLift": settings.reco_min_lift,
         "windowDays": settings.reco_training_window_days,
     }
-    save_training_result(outlet_id, rules, metrics_dict, model_version, params=params_dict)
+    save_training_result(
+        outlet_id,
+        rules,
+        metrics_dict,
+        model_version,
+        params=params_dict,
+        duration_ms=duration_ms,
+    )
     _cache.pop(outlet_id, None)
-    return len(rules)
+    return (len(rules), len(timed_baskets), model_version)
 
 
 def _scheduled_refresh() -> None:
@@ -91,14 +101,16 @@ def _scheduled_refresh() -> None:
 
 
 def _scheduled_retrain() -> None:
-    """Retrain semua outlet aktif setiap hari jam 03:00 WIB."""
+    """Retrain semua outlet setiap hari jam 03:00 WIB."""
     from app.db import get_active_outlet_ids
 
     try:
         for outlet_id in get_active_outlet_ids():
             try:
-                n = _retrain_outlet(outlet_id)
-                print(f"[retrain] outlet={outlet_id} rules={n}")
+                n_rules, n_baskets, version = _retrain_outlet(outlet_id)
+                print(
+                    f"[retrain] outlet={outlet_id} baskets={n_baskets} rules={n_rules} version={version}"
+                )
             except Exception as e:
                 print(f"[retrain] outlet={outlet_id} gagal: {e}")
     except Exception as e:
@@ -123,7 +135,7 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(
     title="Matwona Reco Service",
     description="Rekomendasi menu: FP-Growth (sering dibeli bersama) + popularitas per slot waktu.",
-    version="0.1.0",
+    version="0.2.0",
     lifespan=lifespan,
 )
 
@@ -183,6 +195,51 @@ def recommend(outlet_id: str, cart_item_ids: str = "", limit: int = 3) -> dict:
     }
 
 
+@app.post("/internal/sync", dependencies=[Depends(require_internal_key)])
+def sync_data(outlet_id: str) -> dict:
+    """Sinkronkan data transaksi & popularitas ke mesin AI, lalu latih FP-Growth bila data mencukupi."""
+    from app.db import load_baskets_with_time
+
+    _cache.pop(outlet_id, None)
+    timed_baskets = load_baskets_with_time(
+        outlet_id, window_days=settings.reco_training_window_days
+    )
+    baskets_count = len(timed_baskets)
+
+    if baskets_count < MIN_TRAINING_BASKETS:
+        # Tetap muat ulang cache popularitas per slot agar data terbaru langsung aktif.
+        _load_cache(outlet_id)
+        return {
+            "success": True,
+            "data": {
+                "outlet_id": outlet_id,
+                "synced": True,
+                "trained": False,
+                "status": "CACHE_SYNCED_ONLY",
+                "rule_count": 0,
+                "baskets_count": baskets_count,
+                "min_baskets_required": MIN_TRAINING_BASKETS,
+                "model_version": None,
+            },
+        }
+
+    n_rules, n_baskets, version = _retrain_outlet(outlet_id, timed_baskets=timed_baskets)
+    _load_cache(outlet_id)
+    return {
+        "success": True,
+        "data": {
+            "outlet_id": outlet_id,
+            "synced": True,
+            "trained": True,
+            "status": "TRAINED",
+            "rule_count": n_rules,
+            "baskets_count": n_baskets,
+            "min_baskets_required": MIN_TRAINING_BASKETS,
+            "model_version": version,
+        },
+    }
+
+
 @app.post("/internal/train", dependencies=[Depends(require_internal_key)])
 def train(outlet_id: str) -> dict:
     """Training ulang FP-Growth dari data transaksi DB, simpan rule aktif."""
@@ -191,18 +248,21 @@ def train(outlet_id: str) -> dict:
     timed_baskets = load_baskets_with_time(
         outlet_id, window_days=settings.reco_training_window_days
     )
-    if len(timed_baskets) < 10:
+    if len(timed_baskets) < MIN_TRAINING_BASKETS:
         raise HTTPException(
-            status_code=422, detail="Data transaksi tidak cukup untuk training (min. 10 basket)."
+            status_code=422,
+            detail=f"Data transaksi multi-item tidak cukup untuk training ({len(timed_baskets)}/{MIN_TRAINING_BASKETS} basket).",
         )
 
-    n_rules = _retrain_outlet(outlet_id)
+    n_rules, n_baskets, version = _retrain_outlet(outlet_id, timed_baskets=timed_baskets)
 
     return {
         "success": True,
         "data": {
             "outlet_id": outlet_id,
             "rule_count": n_rules,
+            "baskets_count": n_baskets,
+            "model_version": version,
             "status": "TRAINED",
         },
     }

@@ -1,6 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import bcrypt from 'bcrypt';
-import { attendancePinSchema, ErrorCode } from 'shared';
+import { attendancePinSchema, ErrorCode, type StaffCompensationInput } from 'shared';
 import { AppException } from '../../common/app.exception.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 
@@ -19,6 +19,11 @@ export interface StaffDto {
   hasPin?: boolean;
   mfaEnabled?: boolean;
   mustChangePassword?: boolean;
+  defaultShiftId?: string | null;
+  hourlyRate?: number | null;
+  dailyRate?: number | null;
+  monthlySalary?: number | null;
+  latePenaltyPerMin?: number | null;
   lastLoginAt: Date | null;
   createdAt: Date;
 }
@@ -32,6 +37,11 @@ const staffSelect = {
   pinHash: true,
   totpEnabled: true,
   mustChangePassword: true,
+  defaultShiftId: true,
+  hourlyRate: true,
+  dailyRate: true,
+  monthlySalary: true,
+  latePenaltyPerMin: true,
   lastLoginAt: true,
   createdAt: true,
 } as const;
@@ -45,6 +55,11 @@ const toStaffDto = (u: {
   pinHash?: string | null;
   totpEnabled?: boolean;
   mustChangePassword?: boolean;
+  defaultShiftId?: string | null;
+  hourlyRate?: number | null;
+  dailyRate?: number | null;
+  monthlySalary?: number | null;
+  latePenaltyPerMin?: number | null;
   lastLoginAt: Date | null;
   createdAt: Date;
 }): StaffDto => ({
@@ -56,6 +71,11 @@ const toStaffDto = (u: {
   hasPin: Boolean(u.pinHash),
   mfaEnabled: Boolean(u.totpEnabled),
   mustChangePassword: Boolean(u.mustChangePassword),
+  defaultShiftId: u.defaultShiftId ?? null,
+  hourlyRate: u.hourlyRate ?? null,
+  dailyRate: u.dailyRate ?? null,
+  monthlySalary: u.monthlySalary ?? null,
+  latePenaltyPerMin: u.latePenaltyPerMin ?? null,
   lastLoginAt: u.lastLoginAt,
   createdAt: u.createdAt,
 });
@@ -209,6 +229,26 @@ export class StaffService {
     return toStaffDto(updated);
   }
 
+  async updateCompensation(outletId: string, userId: string, input: StaffCompensationInput): Promise<StaffDto> {
+    const user = await this.prisma.user.findFirst({ where: { id: userId, outletId } });
+    if (!user) {
+      throw new AppException(ErrorCode.NOT_FOUND, 'Staf tidak ditemukan.');
+    }
+
+    const updated = await this.prisma.user.update({
+      where: { id: userId },
+      data: {
+        ...(input.defaultShiftId !== undefined ? { defaultShiftId: input.defaultShiftId || null } : {}),
+        ...(input.hourlyRate !== undefined ? { hourlyRate: input.hourlyRate } : {}),
+        ...(input.dailyRate !== undefined ? { dailyRate: input.dailyRate } : {}),
+        ...(input.monthlySalary !== undefined ? { monthlySalary: input.monthlySalary } : {}),
+        ...(input.latePenaltyPerMin !== undefined ? { latePenaltyPerMin: input.latePenaltyPerMin } : {}),
+      },
+      select: staffSelect,
+    });
+    return toStaffDto(updated);
+  }
+
   async deleteStaff(outletId: string, userId: string, currentUserId: string): Promise<void> {
     if (userId === currentUserId) {
       throw new AppException(ErrorCode.VALIDATION_ERROR, 'Tidak dapat menghapus akun sendiri.');
@@ -219,6 +259,14 @@ export class StaffService {
     });
     if (!user) {
       throw new AppException(ErrorCode.NOT_FOUND, 'Staf tidak ditemukan.');
+    }
+
+    // Simpan snapshot nama & peran di log absensi sebelum menghapus akun (user_id di-set NULL oleh FK).
+    if (this.prisma.staffAttendance?.updateMany) {
+      await this.prisma.staffAttendance.updateMany({
+        where: { userId, staffNameSnapshot: '' },
+        data: { staffNameSnapshot: user.name, staffRoleSnapshot: user.role },
+      });
     }
 
     await this.prisma.refreshToken.deleteMany({ where: { userId } });

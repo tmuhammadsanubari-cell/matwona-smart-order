@@ -14,6 +14,6 @@ import { PublicMenuService } from './public-menu.service.js';
     MenuItemsService,
     { provide: IMAGE_STORAGE, useFactory: () => new CloudinaryImageStorage() },
   ],
-  exports: [PublicMenuService, MenuItemsService],
+  exports: [PublicMenuService, MenuItemsService, IMAGE_STORAGE],
 })
 export class MenuModule {}

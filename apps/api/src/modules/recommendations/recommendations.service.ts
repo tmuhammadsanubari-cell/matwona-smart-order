@@ -1,7 +1,11 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import type { RecommendationEventItem } from 'shared';
-import { RecoEventType, RecoSource } from '../../generated/prisma/client.js';
+import type {
+  RecommendationEventItem,
+  RecommendationSyncResultDto,
+  RecommendationSyncStatusDto,
+} from 'shared';
+import { OrderSource, RecoEventType, RecoSource } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 
 export interface RecommendationRuleDto {
@@ -23,6 +27,9 @@ export interface RecommendationItemDto {
   source: 'CART_ASSOCIATION' | 'POPULAR_NOW';
 }
 
+const DEFAULT_TRAINING_WINDOW_DAYS = 180;
+const MIN_TRAINING_BASKETS = 10;
+
 @Injectable()
 export class RecommendationsService {
   constructor(
@@ -32,84 +39,36 @@ export class RecommendationsService {
 
   async getRules(outletId: string): Promise<RecommendationRuleDto[]> {
     const rules = await this.prisma.recommendationRule.findMany({
-      where: { outletId },
-      orderBy: { confidence: 'desc' },
-      take: 20,
+      where: { outletId, isActive: true },
+      orderBy: [{ score: 'desc' }, { confidence: 'desc' }],
+      take: 30,
     });
 
-    if (rules.length > 0) {
-      // Find names of items
-      const allItemIds = new Set<string>();
-      rules.forEach((r) => {
-        r.antecedentItemIds.forEach((id) => allItemIds.add(id));
-        allItemIds.add(r.consequentItemId);
-      });
-
-      const items = await this.prisma.menuItem.findMany({
-        where: { id: { in: Array.from(allItemIds) } },
-        select: { id: true, name: true },
-      });
-      const nameMap = new Map(items.map((i) => [i.id, i.name]));
-
-      return rules.map((r) => ({
-        id: r.id,
-        antecedentNames: r.antecedentItemIds.map((id) => nameMap.get(id) ?? id),
-        consequentName: nameMap.get(r.consequentItemId) ?? r.consequentItemId,
-        support: Number(r.support),
-        confidence: Number(r.confidence),
-        lift: Number(r.lift),
-        category: 'FP-Growth Auto',
-      }));
+    if (rules.length === 0) {
+      return [];
     }
 
-    // Default seeded baseline rules for Matwona
-    return [
-      {
-        id: 'r1',
-        antecedentNames: ['Tuna Sambal Matah (Reguler)'],
-        consequentName: 'Es Teh Manis',
-        support: 0.42,
-        confidence: 0.85,
-        lift: 1.45,
-        category: 'Paket Komplit Minuman',
-      },
-      {
-        id: 'r2',
-        antecedentNames: ['Tuna Sambal Matah (Reguler)'],
-        consequentName: 'Risol Tuna Melt (Goreng)',
-        support: 0.35,
-        confidence: 0.72,
-        lift: 1.38,
-        category: 'Camilan Pendamping',
-      },
-      {
-        id: 'r3',
-        antecedentNames: ['Bakmie Tuna Sambal Matah'],
-        consequentName: 'Lemon Tea Dingin',
-        support: 0.28,
-        confidence: 0.79,
-        lift: 1.52,
-        category: 'Segar Pelepas Pedas',
-      },
-      {
-        id: 'r4',
-        antecedentNames: ['Paket Nasi Telur Barendo'],
-        consequentName: 'Extra Twona (Tuna Alacarte)',
-        support: 0.31,
-        confidence: 0.68,
-        lift: 1.62,
-        category: 'Upsell Protein',
-      },
-      {
-        id: 'r5',
-        antecedentNames: ['Tuna Sambal Dabu-Dabu (Jumbo)'],
-        consequentName: 'Es Jeruk Segar',
-        support: 0.24,
-        confidence: 0.81,
-        lift: 1.48,
-        category: 'Kombinasi Tropis',
-      },
-    ];
+    const allItemIds = new Set<string>();
+    rules.forEach((r) => {
+      r.antecedentItemIds.forEach((id) => allItemIds.add(id));
+      allItemIds.add(r.consequentItemId);
+    });
+
+    const items = await this.prisma.menuItem.findMany({
+      where: { id: { in: Array.from(allItemIds) } },
+      select: { id: true, name: true },
+    });
+    const nameMap = new Map(items.map((i) => [i.id, i.name]));
+
+    return rules.map((r) => ({
+      id: r.id,
+      antecedentNames: r.antecedentItemIds.map((id) => nameMap.get(id) ?? id),
+      consequentName: nameMap.get(r.consequentItemId) ?? r.consequentItemId,
+      support: Number(r.support),
+      confidence: Number(r.confidence),
+      lift: Number(r.lift),
+      category: 'FP-Growth Auto',
+    }));
   }
 
   async getModelStatus(outletId: string) {
@@ -118,7 +77,6 @@ export class RecommendationsService {
       orderBy: { createdAt: 'desc' },
     });
 
-    const totalOrders = await this.prisma.order.count({ where: { outletId } });
     const metrics =
       model?.metrics && typeof model.metrics === 'object' && !Array.isArray(model.metrics)
         ? (model.metrics as Record<string, unknown>)
@@ -136,15 +94,200 @@ export class RecommendationsService {
     return {
       activeModel: model?.modelVersion ?? 'belum-dilatih',
       algorithm: 'FP-Growth + Lift Ranking',
-      trainedAt: model?.createdAt ?? new Date(),
-      trainingTransactions: model?.transactionCount ?? totalOrders,
+      trainedAt: model?.createdAt ?? null,
+      trainingTransactions: model?.transactionCount ?? 0,
       rulesCount: model?.ruleCount ?? 0,
       hitRateAt3,
       precisionAt3,
       coveragePercent,
       isAutoRetrainActive: true,
-      nextScheduledTraining: 'Besok, 03:00 WIB',
+      nextScheduledTraining: 'Setiap hari, 03:00 WIB',
     };
+  }
+
+  /** Status kesiapan & sinkronisasi dataset transaksi terhadap mesin rekomendasi AI. */
+  async getSyncStatus(outletId: string): Promise<RecommendationSyncStatusDto> {
+    const windowDays = Number(this.config.get<number>('RECO_TRAINING_WINDOW_DAYS', DEFAULT_TRAINING_WINDOW_DAYS)) || DEFAULT_TRAINING_WINDOW_DAYS;
+    const since = new Date(Date.now() - windowDays * 24 * 3600 * 1000);
+    const paidWhere = {
+      outletId,
+      paymentStatus: 'PAID' as const,
+      status: { not: 'CANCELLED' as const },
+      createdAt: { gte: since },
+    };
+
+    const [
+      recoOnline,
+      model,
+      activeRulesCount,
+      totalPaidOrders,
+      digitalOrders,
+      olseraImportOrders,
+      activeMenuItems,
+      activeOrderItems,
+      archivedOrderItemsCount,
+    ] = await Promise.all([
+      this.checkRecoHealth(),
+      this.prisma.recommendationModel.findFirst({
+        where: { outletId },
+        orderBy: { createdAt: 'desc' },
+      }),
+      this.prisma.recommendationRule.count({ where: { outletId, isActive: true } }),
+      this.prisma.order.count({ where: paidWhere }),
+      this.prisma.order.count({ where: { ...paidWhere, source: OrderSource.DIGITAL } }),
+      this.prisma.order.count({ where: { ...paidWhere, source: OrderSource.OLSERA_IMPORT } }),
+      this.prisma.menuItem.count({ where: { outletId, isArchived: false } }),
+      this.prisma.orderItem.findMany({
+        where: {
+          order: paidWhere,
+          menuItem: { isArchived: false },
+        },
+        select: { orderId: true, menuItemId: true },
+      }),
+      this.prisma.orderItem.count({
+        where: {
+          order: paidWhere,
+          menuItem: { isArchived: true },
+        },
+      }),
+    ]);
+
+    const itemsPerOrder = new Map<string, Set<string>>();
+    for (const row of activeOrderItems) {
+      let set = itemsPerOrder.get(row.orderId);
+      if (!set) {
+        set = new Set();
+        itemsPerOrder.set(row.orderId, set);
+      }
+      set.add(row.menuItemId);
+    }
+    let multiItemBaskets = 0;
+    for (const set of itemsPerOrder.values()) {
+      if (set.size >= 2) multiItemBaskets++;
+    }
+
+    const unsyncedOrders = model
+      ? await this.prisma.order.count({
+          where: {
+            outletId,
+            paymentStatus: 'PAID',
+            status: { not: 'CANCELLED' },
+            createdAt: { gt: model.createdAt },
+          },
+        })
+      : totalPaidOrders;
+
+    const readyForFpGrowth = multiItemBaskets >= MIN_TRAINING_BASKETS;
+    const needsSync = unsyncedOrders > 0 || (readyForFpGrowth && !model);
+
+    return {
+      recoOnline,
+      windowDays,
+      minBasketsRequired: MIN_TRAINING_BASKETS,
+      totalPaidOrders,
+      digitalOrders,
+      olseraImportOrders,
+      multiItemBaskets,
+      activeMenuItems,
+      archivedOrderItemsCount,
+      unsyncedOrders,
+      needsSync,
+      readyForFpGrowth,
+      lastTrainedAt: model?.createdAt.toISOString() ?? null,
+      activeModelVersion: model?.modelVersion ?? null,
+      activeRulesCount,
+    };
+  }
+
+  /** Sinkronkan cache popularitas + latih ulang model FP-Growth dari data transaksi terbaru. */
+  async syncData(outletId: string): Promise<RecommendationSyncResultDto> {
+    const recoUrl = this.config.get<string>('RECO_SERVICE_URL', 'http://localhost:8000');
+    const internalKey = this.config.get<string>('RECO_INTERNAL_KEY', '');
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (internalKey) headers['X-Internal-Key'] = internalKey;
+
+    try {
+      const qp = new URLSearchParams({ outlet_id: outletId });
+      const resp = await fetch(`${recoUrl}/internal/sync?${qp.toString()}`, {
+        method: 'POST',
+        headers,
+        signal: AbortSignal.timeout(60_000),
+      });
+      if (!resp.ok) {
+        const text = await resp.text().catch(() => '');
+        return {
+          synced: false,
+          trained: false,
+          status: 'FAILED',
+          ruleCount: 0,
+          basketsCount: 0,
+          modelVersion: null,
+          message: `Gagal menyinkronkan data AI (${resp.status}): ${text}`,
+        };
+      }
+      const payload = (await resp.json()) as {
+        data?: {
+          synced?: boolean;
+          trained?: boolean;
+          status?: string;
+          rule_count?: number;
+          baskets_count?: number;
+          min_baskets_required?: number;
+          model_version?: string | null;
+        };
+      };
+      const data = payload.data ?? {};
+      const trained = Boolean(data.trained);
+      const ruleCount = data.rule_count ?? 0;
+      const basketsCount = data.baskets_count ?? 0;
+      const minReq = data.min_baskets_required ?? MIN_TRAINING_BASKETS;
+      const modelVersion = data.model_version ?? null;
+
+      if (trained) {
+        return {
+          synced: true,
+          trained: true,
+          status: 'TRAINED',
+          ruleCount,
+          basketsCount,
+          modelVersion,
+          message:
+            ruleCount > 0
+              ? `Data AI tersinkronkan (${basketsCount} keranjang). Model ${modelVersion ?? ''} aktif dengan ${ruleCount} aturan rekomendasi.`
+              : `Data AI tersinkronkan (${basketsCount} keranjang), belum ada pasangan menu yang melampaui ambang confidence/lift.`,
+        };
+      }
+
+      return {
+        synced: true,
+        trained: false,
+        status: 'CACHE_SYNCED_ONLY',
+        ruleCount: 0,
+        basketsCount,
+        modelVersion: null,
+        message: `Cache popularitas AI diperbarui. Saat ini ada ${basketsCount}/${minReq} keranjang multi-item; butuh minimal ${minReq} transaksi dengan ≥2 menu aktif untuk melatih aturan FP-Growth.`,
+      };
+    } catch {
+      return {
+        synced: false,
+        trained: false,
+        status: 'FAILED',
+        ruleCount: 0,
+        basketsCount: 0,
+        modelVersion: null,
+        message: 'Layanan AI (reco) tidak dapat dijangkau saat ini. Coba lagi beberapa saat lagi.',
+      };
+    }
+  }
+
+  private async checkRecoHealth(): Promise<boolean> {
+    const recoUrl = this.config.get<string>('RECO_SERVICE_URL', 'http://localhost:8000');
+    try {
+      const resp = await fetch(`${recoUrl}/health`, { signal: AbortSignal.timeout(1500) });
+      return resp.ok;
+    } catch {
+      return false;
+    }
   }
 
   async getPerformanceStats(outletId: string, days = 7) {
@@ -321,7 +464,7 @@ export class RecommendationsService {
         isAvailable: true,
         isArchived: false,
         category: {
-          name: { in: ['Minuman', 'Camilan & Dessert', 'Alacarte & Tambahan', 'Teh', 'Kopi'] },
+          name: { in: ['Minuman', 'Camilan & Dessert', 'Alacarte & Tambahan', 'Teh', 'Kopi', 'Signature Coffee', 'Tea & Refreshers', 'Camilan'] },
         },
       },
       take: 3,

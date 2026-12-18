@@ -1,6 +1,8 @@
+'use client';
+
 import Link from 'next/link';
 import { cx } from '@/components/ui/cx';
-import { OUTLET } from '@/lib/outlet-info';
+import { useOutletView } from './outlet-data';
 
 const BASE = 'flex min-h-12 items-center justify-center rounded-2xl text-[15px] font-extrabold';
 const FILLED = cx(BASE, 'bg-cream text-primary');
@@ -8,6 +10,7 @@ const OUTLINE = cx(BASE, 'border-2 border-cream text-cream');
 
 /** Aksi cepat yang menempel di bawah layar HP. `menu` = di halaman menu (tanpa tombol Menu). */
 export function QuickBar({ page }: { page: 'home' | 'menu' }) {
+  const outlet = useOutletView();
   const home = page === 'home';
   return (
     <nav
@@ -22,10 +25,10 @@ export function QuickBar({ page }: { page: 'home' | 'menu' }) {
           Menu
         </Link>
       )}
-      <a href={OUTLET.mapsUrl} target="_blank" rel="noopener noreferrer" className={home ? OUTLINE : FILLED}>
+      <a href={outlet.mapsUrl} target="_blank" rel="noopener noreferrer" className={home ? OUTLINE : FILLED}>
         {home ? 'Rute' : 'Rute ke outlet'}
       </a>
-      <a href={OUTLET.whatsappUrl} target="_blank" rel="noopener noreferrer" className={OUTLINE}>
+      <a href={outlet.whatsappUrl} target="_blank" rel="noopener noreferrer" className={OUTLINE}>
         WhatsApp
       </a>
     </nav>

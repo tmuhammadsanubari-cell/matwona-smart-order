@@ -1,6 +1,14 @@
-import { Inject, Injectable } from '@nestjs/common';
-import { DEFAULT_PRINTER_STATIONS, ErrorCode } from 'shared';
+import { Inject, Injectable, Optional } from '@nestjs/common';
+import {
+  DEFAULT_LANDING_CONTENT,
+  DEFAULT_PRINTER_STATIONS,
+  ErrorCode,
+  landingContentSchema,
+  MENU_IMAGE_MAX_BYTES,
+} from 'shared';
 import type {
+  LandingContentDto,
+  LandingContentUpdateInput,
   OutletSettingsDto,
   OutletSettingsUpdateInput,
   PrinterStationConfig,
@@ -10,6 +18,7 @@ import type {
 } from 'shared';
 import { AppException } from '../../common/app.exception.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
+import { detectImageType, IMAGE_STORAGE, type ImageStorage } from '../menu/image-storage.js';
 import { PublicMenuService } from '../menu/public-menu.service.js';
 import { NotificationsService, type NotificationTestResult } from '../notifications/notifications.service.js';
 import { PrintService } from '../orders/print.service.js';
@@ -49,7 +58,43 @@ export class OutletService {
     @Inject(NotificationsService) private readonly notifications: NotificationsService,
     @Inject(PrintService) private readonly printService: PrintService,
     @Inject(RealtimeService) private readonly realtime: RealtimeService,
+    @Optional() @Inject(IMAGE_STORAGE) private readonly imageStorage?: ImageStorage,
   ) {}
+
+  resolveLandingContent(outlet: {
+    name?: string | null;
+    tagline?: string | null;
+    description?: string | null;
+    address?: string | null;
+    phoneWhatsapp?: string | null;
+    socialLinks?: unknown;
+    landingContent?: unknown;
+  }): LandingContentDto {
+    const raw =
+      outlet.landingContent && typeof outlet.landingContent === 'object' && !Array.isArray(outlet.landingContent)
+        ? (outlet.landingContent as Record<string, unknown>)
+        : {};
+    const social =
+      outlet.socialLinks && typeof outlet.socialLinks === 'object' && !Array.isArray(outlet.socialLinks)
+        ? (outlet.socialLinks as Record<string, unknown>)
+        : {};
+
+    const candidate = {
+      ...DEFAULT_LANDING_CONTENT,
+      ...(outlet.name ? { outletName: outlet.name } : {}),
+      ...(outlet.tagline ? { tagline: outlet.tagline } : {}),
+      ...(outlet.address ? { address: outlet.address } : {}),
+      ...(outlet.phoneWhatsapp ? { whatsappNumber: outlet.phoneWhatsapp.replace(/\D/g, '') || DEFAULT_LANDING_CONTENT.whatsappNumber } : {}),
+      ...(typeof social.instagramHandle === 'string' ? { instagramHandle: social.instagramHandle } : {}),
+      ...(typeof social.instagramUrl === 'string' ? { instagramUrl: social.instagramUrl } : {}),
+      ...(typeof social.tiktokHandle === 'string' ? { tiktokHandle: social.tiktokHandle } : {}),
+      ...(typeof social.tiktokUrl === 'string' ? { tiktokUrl: social.tiktokUrl } : {}),
+      ...raw,
+    };
+
+    const parsed = landingContentSchema.safeParse(candidate);
+    return parsed.success ? parsed.data : { ...DEFAULT_LANDING_CONTENT };
+  }
 
   async getPublicBySlug(slug: string): Promise<PublicOutletInfoDto> {
     const outlet = await this.prisma.outlet.findUnique({
@@ -66,6 +111,7 @@ export class OutletService {
         longitude: true,
         openingHours: true,
         socialLinks: true,
+        landingContent: true,
         qrisEnabled: true,
         serviceMode: true,
       },
@@ -73,21 +119,100 @@ export class OutletService {
     if (!outlet) {
       throw new AppException(ErrorCode.NOT_FOUND, 'Outlet tidak ditemukan.');
     }
+    const landingContent = this.resolveLandingContent(outlet);
     return {
       id: outlet.id,
       slug: outlet.slug,
       name: outlet.name,
-      tagline: outlet.tagline ?? null,
-      description: outlet.description ?? null,
+      tagline: outlet.tagline ?? landingContent.tagline,
+      description: outlet.description ?? landingContent.description,
       address: outlet.address,
-      phoneWhatsapp: outlet.phoneWhatsapp ?? null,
+      phoneWhatsapp: outlet.phoneWhatsapp ?? landingContent.whatsappNumber,
       latitude: outlet.latitude != null ? Number(outlet.latitude) : null,
       longitude: outlet.longitude != null ? Number(outlet.longitude) : null,
       openingHours: (outlet.openingHours as Record<string, unknown>) ?? {},
       socialLinks: (outlet.socialLinks as Record<string, unknown> | null) ?? null,
+      landingContent,
       qrisEnabled: outlet.qrisEnabled,
       serviceMode: (outlet.serviceMode as ServiceMode) || 'SELF_PICKUP_PAGER',
     };
+  }
+
+  async getLandingContent(outletId: string): Promise<LandingContentDto> {
+    const outlet = await this.prisma.outlet.findUniqueOrThrow({ where: { id: outletId } });
+    return this.resolveLandingContent(outlet);
+  }
+
+  async updateLandingContent(outletId: string, input: LandingContentUpdateInput): Promise<LandingContentDto> {
+    const outlet = await this.prisma.outlet.findUniqueOrThrow({ where: { id: outletId } });
+    const current = this.resolveLandingContent(outlet);
+    const merged = { ...current, ...input };
+    const parsed = landingContentSchema.safeParse(merged);
+    if (!parsed.success) {
+      throw new AppException(
+        ErrorCode.VALIDATION_ERROR,
+        parsed.error.issues[0]?.message ?? 'Konten landing page tidak valid.',
+      );
+    }
+
+    const next = parsed.data;
+    const normalizedWa = next.whatsappNumber.replace(/\D/g, '');
+    const cleanedWa = normalizedWa.startsWith('0') ? `62${normalizedWa.slice(1)}` : normalizedWa;
+    const finalContent: LandingContentDto = {
+      ...next,
+      whatsappNumber: cleanedWa || DEFAULT_LANDING_CONTENT.whatsappNumber,
+    };
+
+    const existingSocial =
+      outlet.socialLinks && typeof outlet.socialLinks === 'object' && !Array.isArray(outlet.socialLinks)
+        ? (outlet.socialLinks as Record<string, unknown>)
+        : {};
+
+    await this.prisma.outlet.update({
+      where: { id: outletId },
+      data: {
+        name: finalContent.outletName,
+        tagline: finalContent.tagline,
+        description: finalContent.description,
+        address: finalContent.address,
+        phoneWhatsapp: finalContent.whatsappNumber,
+        socialLinks: {
+          ...existingSocial,
+          instagramHandle: finalContent.instagramHandle,
+          instagramUrl: finalContent.instagramUrl,
+          tiktokHandle: finalContent.tiktokHandle ?? '',
+          tiktokUrl: finalContent.tiktokUrl ?? '',
+          mapsUrl: finalContent.mapsUrl,
+        },
+        landingContent: JSON.parse(JSON.stringify(finalContent)),
+      },
+    });
+
+    await this.publicMenu.invalidate(outletId);
+    return finalContent;
+  }
+
+  async uploadLandingHeroImage(
+    outletId: string,
+    file: { buffer: Buffer; size: number } | undefined,
+  ): Promise<{ heroImageUrl: string; landingContent: LandingContentDto }> {
+    if (!file || !file.buffer?.length) {
+      throw new AppException(ErrorCode.VALIDATION_ERROR, 'File gambar belum dipilih.');
+    }
+    if (file.size > MENU_IMAGE_MAX_BYTES) {
+      throw new AppException(ErrorCode.VALIDATION_ERROR, 'Ukuran gambar maksimal 5 MB.');
+    }
+    const type = detectImageType(file.buffer);
+    if (!type) {
+      throw new AppException(ErrorCode.VALIDATION_ERROR, 'Format gambar harus JPEG, PNG, atau WebP.');
+    }
+    if (!this.imageStorage) {
+      throw new AppException(ErrorCode.IMAGE_UPLOAD_FAILED, 'Penyimpanan foto belum dikonfigurasi.');
+    }
+
+    const uploaded = await this.imageStorage.upload({ buffer: file.buffer, type }, `matwona/${outletId}/landing-hero`);
+    const landingContent = await this.updateLandingContent(outletId, { heroImageUrl: uploaded.url });
+    return { heroImageUrl: uploaded.url, landingContent };
   }
 
   async getSettings(outletId: string): Promise<OutletSettingsDto> {

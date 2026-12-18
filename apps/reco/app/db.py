@@ -27,23 +27,7 @@ def get_engine() -> Engine:
 
 
 def load_baskets(outlet_id: str, window_days: int = 180) -> list[list[str]]:
-    """Muat keranjang per pesanan sebagai list menu_item_id."""
-    sql = text("""
-        SELECT oi.menu_item_id::text
-        FROM   order_items oi
-        JOIN   orders o ON o.id = oi.order_id
-        WHERE  o.outlet_id      = :outlet_id
-          AND  o.payment_status = 'PAID'
-          AND  o.status         != 'CANCELLED'
-          AND  o.created_at     >= now() - MAKE_INTERVAL(days => :days)
-        ORDER  BY o.id, oi.created_at
-    """)
-    rows: list[tuple[str, str]] = []
-    with get_engine().connect() as conn:
-        for row in conn.execute(sql, {"outlet_id": outlet_id, "days": window_days}):
-            rows.append((row[0],))
-
-    # Perlu order_id juga — pakai query dengan grouping
+    """Muat keranjang per pesanan sebagai list menu_item_id aktif yang unik."""
     return _load_baskets_grouped(outlet_id, window_days)
 
 
@@ -52,30 +36,36 @@ def _load_baskets_grouped(outlet_id: str, window_days: int) -> list[list[str]]:
         SELECT o.id::text, oi.menu_item_id::text
         FROM   order_items oi
         JOIN   orders o ON o.id = oi.order_id
+        JOIN   menu_items mi ON mi.id = oi.menu_item_id
         WHERE  o.outlet_id      = :outlet_id
           AND  o.payment_status = 'PAID'
           AND  o.status         != 'CANCELLED'
+          AND  mi.is_archived   = false
           AND  o.created_at     >= now() - MAKE_INTERVAL(days => :days)
         ORDER  BY o.created_at, o.id
     """)
     basket_map: dict[str, list[str]] = {}
     with get_engine().connect() as conn:
         for order_id, item_id in conn.execute(sql, {"outlet_id": outlet_id, "days": window_days}):
-            basket_map.setdefault(order_id, []).append(item_id)
+            bucket = basket_map.setdefault(order_id, [])
+            if item_id not in bucket:
+                bucket.append(item_id)
     return [items for items in basket_map.values() if len(items) >= 2]
 
 
 def load_baskets_with_time(outlet_id: str, window_days: int = 180) -> list[tuple[str, list[str]]]:
-    """Muat keranjang dengan timestamp untuk evaluasi holdout berbasis waktu."""
+    """Muat keranjang (minimal 2 item aktif berbeda) beserta timestamp untuk evaluasi holdout."""
     sql = text("""
         SELECT o.id::text,
                to_char(o.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS') AS ts,
                oi.menu_item_id::text
         FROM   order_items oi
         JOIN   orders o ON o.id = oi.order_id
+        JOIN   menu_items mi ON mi.id = oi.menu_item_id
         WHERE  o.outlet_id      = :outlet_id
           AND  o.payment_status = 'PAID'
           AND  o.status         != 'CANCELLED'
+          AND  mi.is_archived   = false
           AND  o.created_at     >= now() - MAKE_INTERVAL(days => :days)
         ORDER  BY o.created_at, o.id
     """)
@@ -86,19 +76,22 @@ def load_baskets_with_time(outlet_id: str, window_days: int = 180) -> list[tuple
         ):
             if order_id not in basket_map:
                 basket_map[order_id] = (ts, [])
-            basket_map[order_id][1].append(item_id)
+            if item_id not in basket_map[order_id][1]:
+                basket_map[order_id][1].append(item_id)
     return [(ts, items) for ts, items in basket_map.values() if len(items) >= 2]
 
 
 def load_active_rules(outlet_id: str) -> list[Rule]:
-    """Muat rule aktif dari DB."""
+    """Muat rule aktif dari DB (hanya untuk item yang tidak diarsipkan)."""
     sql = text("""
-        SELECT antecedent_item_ids, consequent_item_id,
-               support, confidence, lift
-        FROM   recommendation_rules
-        WHERE  outlet_id = :outlet_id
-          AND  is_active  = true
-        ORDER  BY confidence * lift DESC
+        SELECT r.antecedent_item_ids, r.consequent_item_id,
+               r.support, r.confidence, r.lift
+        FROM   recommendation_rules r
+        JOIN   menu_items mi ON mi.id = r.consequent_item_id
+        WHERE  r.outlet_id    = :outlet_id
+          AND  r.is_active    = true
+          AND  mi.is_archived = false
+        ORDER  BY r.confidence * r.lift DESC
     """)
     rules = []
     with get_engine().connect() as conn:
@@ -118,7 +111,7 @@ def load_active_rules(outlet_id: str) -> list[Rule]:
 def load_popular_by_slot(
     outlet_id: str, window_days: int = 30, limit: int = 10
 ) -> dict[str, list[str]]:
-    """Muat item terpopuler per slot waktu (MORNING, LUNCH, AFTERNOON, DINNER)."""
+    """Muat item aktif terpopuler per slot waktu (MORNING, LUNCH, AFTERNOON, DINNER)."""
     sql = text("""
         SELECT slot, menu_item_id::text
         FROM (
@@ -133,7 +126,7 @@ def load_popular_by_slot(
                     ELSE 'DINNER'
                 END AS slot,
                 oi.menu_item_id,
-                COUNT(*) AS freq,
+                SUM(oi.quantity) AS freq,
                 ROW_NUMBER() OVER (
                     PARTITION BY
                         CASE
@@ -145,13 +138,16 @@ def load_popular_by_slot(
                                 BETWEEN 15 AND 17 THEN 'AFTERNOON'
                             ELSE 'DINNER'
                         END
-                    ORDER BY COUNT(*) DESC
+                    ORDER BY SUM(oi.quantity) DESC
                 ) AS rn
             FROM   order_items oi
             JOIN   orders o ON o.id = oi.order_id
+            JOIN   menu_items mi ON mi.id = oi.menu_item_id
             WHERE  o.outlet_id      = :outlet_id
               AND  o.payment_status = 'PAID'
               AND  o.status         != 'CANCELLED'
+              AND  mi.is_archived   = false
+              AND  mi.is_available  = true
               AND  o.created_at     >= now() - MAKE_INTERVAL(days => :days)
             GROUP  BY slot, oi.menu_item_id
         ) ranked
@@ -168,17 +164,20 @@ def load_popular_by_slot(
 
 
 def load_top_items(outlet_id: str, window_days: int = 30, limit: int = 10) -> list[str]:
-    """Fallback: item paling sering dibeli tanpa filter slot."""
+    """Fallback: item aktif paling sering dibeli tanpa filter slot."""
     sql = text("""
         SELECT oi.menu_item_id::text
         FROM   order_items oi
         JOIN   orders o ON o.id = oi.order_id
+        JOIN   menu_items mi ON mi.id = oi.menu_item_id
         WHERE  o.outlet_id      = :outlet_id
           AND  o.payment_status = 'PAID'
           AND  o.status         != 'CANCELLED'
+          AND  mi.is_archived   = false
+          AND  mi.is_available  = true
           AND  o.created_at     >= now() - MAKE_INTERVAL(days => :days)
         GROUP  BY oi.menu_item_id
-        ORDER  BY COUNT(*) DESC
+        ORDER  BY SUM(oi.quantity) DESC
         LIMIT  :limit
     """)
     with get_engine().connect() as conn:
@@ -265,7 +264,7 @@ def save_training_result(
 
 
 def get_active_outlet_ids() -> list[str]:
-    """Ambil semua outlet aktif untuk keperluan scheduled retrain."""
-    sql = text("SELECT id::text FROM outlets WHERE is_active = true")
+    """Ambil semua outlet untuk keperluan scheduled retrain harian."""
+    sql = text("SELECT id::text FROM outlets")
     with get_engine().connect() as conn:
         return [row[0] for row in conn.execute(sql)]

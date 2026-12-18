@@ -1,10 +1,11 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   ErrorCode,
   type PosSyncChange,
   type PosSyncDiffRow,
   type PosSyncMissingItem,
   type PosSyncPreviewDto,
+  type RecommendationSyncResultDto,
   type TransactionPreviewDto,
 } from 'shared';
 import {
@@ -21,6 +22,7 @@ import { AppException } from '../../common/app.exception.js';
 import { wibDate, wibDayRange } from '../../common/wib.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { PublicMenuService } from '../menu/public-menu.service.js';
+import { RecommendationsService } from '../recommendations/recommendations.service.js';
 import {
   buildProductTemplateCsv,
   buildTransactionTemplateCsv,
@@ -126,6 +128,7 @@ export class PosSyncService {
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(POS_SYNC_ADAPTER) private readonly adapter: PosSyncAdapter,
     @Inject(PublicMenuService) private readonly publicMenu: PublicMenuService,
+    @Optional() @Inject(RecommendationsService) private readonly recommendations?: RecommendationsService,
   ) {}
 
   async getMapping(outletId: string, entity: MappingEntity = MappingEntity.PRODUCT): Promise<Record<string, string>> {
@@ -586,6 +589,7 @@ export class PosSyncService {
     importedCount: number;
     skippedCount: number;
     errors: RowError[];
+    aiSync?: RecommendationSyncResultDto;
   }> {
     let effectiveMapping = columnMapping;
     if (effectiveMapping && shouldSaveMapping) {
@@ -754,14 +758,19 @@ export class PosSyncService {
       },
     });
 
+    let aiSync: RecommendationSyncResultDto | undefined;
     if (importedCount > 0) {
       await this.publicMenu.invalidate(outletId);
+      if (this.recommendations) {
+        aiSync = await this.recommendations.syncData(outletId).catch(() => undefined);
+      }
     }
 
     return {
       importedCount,
       skippedCount,
       errors: pullResult.errors,
+      ...(aiSync ? { aiSync } : {}),
     };
   }
 }

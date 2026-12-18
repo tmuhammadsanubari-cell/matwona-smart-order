@@ -1,6 +1,18 @@
 import { Body, Controller, Delete, Get, Inject, Param, Patch, Post } from '@nestjs/common';
-import { createStaffSchema, resetStaffPasswordSchema, setStaffPinSchema } from 'shared';
-import type { ApiSuccess, AuthUser, CreateStaffInput, ResetStaffPasswordInput, SetStaffPinInput } from 'shared';
+import {
+  createStaffSchema,
+  resetStaffPasswordSchema,
+  setStaffPinSchema,
+  staffCompensationSchema,
+} from 'shared';
+import type {
+  ApiSuccess,
+  AuthUser,
+  CreateStaffInput,
+  ResetStaffPasswordInput,
+  SetStaffPinInput,
+  StaffCompensationInput,
+} from 'shared';
 import { Roles } from '../../common/decorators/auth.decorators.js';
 import { CurrentUser } from '../../common/decorators/current-user.decorator.js';
 import { uuidParam, ZodValidationPipe } from '../../common/pipes/zod-validation.pipe.js';
@@ -52,6 +64,16 @@ export class StaffController {
     @Body(new ZodValidationPipe(setStaffPinSchema)) body: SetStaffPinInput,
   ): Promise<ApiSuccess<StaffDto>> {
     const updated = await this.staffService.setPin(user.outletId, id, body.pin);
+    return { success: true, data: updated };
+  }
+
+  @Patch(':id/compensation')
+  async updateCompensation(
+    @CurrentUser() user: AuthUser,
+    @Param('id', uuidParam()) id: string,
+    @Body(new ZodValidationPipe(staffCompensationSchema)) body: StaffCompensationInput,
+  ): Promise<ApiSuccess<StaffDto>> {
+    const updated = await this.staffService.updateCompensation(user.outletId, id, body);
     return { success: true, data: updated };
   }
 

@@ -1,9 +1,14 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import Link from 'next/link';
 import { useState } from 'react';
-import type { RecommendationPerformanceResult } from 'shared';
-import { Button, Card, cx } from '@/components/ui';
+import type {
+  RecommendationPerformanceResult,
+  RecommendationSyncResultDto,
+  RecommendationSyncStatusDto,
+} from 'shared';
+import { Badge, Button, Card, cx } from '@/components/ui';
 import { ApiClientError } from '@/lib/api';
 import { shiftYmd, todayWib } from '@/lib/cashier-board';
 import { staffFetch } from '@/lib/staff-api';
@@ -23,7 +28,7 @@ interface Rule {
 interface ModelStatus {
   activeModel: string;
   algorithm: string;
-  trainedAt: string;
+  trainedAt: string | null;
   trainingTransactions: number;
   rulesCount: number;
   hitRateAt3: number;
@@ -48,7 +53,7 @@ const trainedAtFormat = new Intl.DateTimeFormat('id-ID', {
   minute: '2-digit',
 });
 
-/** Rekomendasi AI: status model, aturan asosiasi, dan performa (FR-019, FR-022, PRD 2.2.11). */
+/** Rekomendasi AI: sinkronisasi dataset, status model, aturan asosiasi, dan performa (FR-019, FR-022, PRD 2.2.11). */
 export function RecommendationsAdmin() {
   const queryClient = useQueryClient();
   const [days, setDays] = useState<(typeof PERIODS)[number]>(7);
@@ -56,6 +61,10 @@ export function RecommendationsAdmin() {
   const today = todayWib();
   const range = new URLSearchParams({ from: shiftYmd(today, 1 - days), to: today }).toString();
 
+  const syncStatus = useQuery({
+    queryKey: ['reco', 'sync-status'],
+    queryFn: () => staffFetch<RecommendationSyncStatusDto>('/recommendations/sync-status'),
+  });
   const rules = useQuery({ queryKey: ['reco', 'rules'], queryFn: () => staffFetch<Rule[]>('/recommendations/rules') });
   const model = useQuery({ queryKey: ['reco', 'model'], queryFn: () => staffFetch<ModelStatus>('/recommendations/model-status') });
   const performance = useQuery({
@@ -65,6 +74,17 @@ export function RecommendationsAdmin() {
   const sources = useQuery({
     queryKey: ['reco', 'sources', days],
     queryFn: () => staffFetch<SourceStats>(`/recommendations/performance?days=${days}`),
+  });
+
+  const syncMutation = useMutation({
+    mutationFn: () => staffFetch<RecommendationSyncResultDto>('/recommendations/sync', { method: 'POST' }),
+    onMutate: () => setNotice(null),
+    onSuccess: (result) => {
+      setNotice({ tone: result.synced ? 'success' : 'error', text: result.message });
+      if (result.synced) void queryClient.invalidateQueries({ queryKey: ['reco'] });
+    },
+    onError: (error) =>
+      setNotice({ tone: 'error', text: error instanceof ApiClientError ? error.message : 'Gagal menyinkronkan data AI.' }),
   });
 
   const retrain = useMutation({
@@ -83,14 +103,86 @@ export function RecommendationsAdmin() {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h2 className="text-base font-extrabold text-ink">Mesin Rekomendasi Menu AI</h2>
-          <p className="text-sm font-semibold text-muted">Association Rule Mining (FP-Growth) untuk menaikkan nilai transaksi.</p>
+          <p className="text-sm font-semibold text-muted">
+            Sinkronisasi transaksi (pesanan digital &amp; impor Olsera) ke Association Rule Mining (FP-Growth).
+          </p>
         </div>
-        <Button onClick={() => retrain.mutate()} loading={retrain.isPending}>
-          Latih Ulang Model Sekarang
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={() => syncMutation.mutate()}
+            loading={syncMutation.isPending}
+          >
+            Sinkronkan Data AI
+          </Button>
+          <Button onClick={() => retrain.mutate()} loading={retrain.isPending}>
+            Latih Ulang Model Sekarang
+          </Button>
+        </div>
       </div>
 
       {notice && <AdminNotice notice={notice} />}
+
+      {syncStatus.data && (
+        <Card className="flex flex-col gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-extrabold text-ink">Status Sinkronisasi Data AI</h3>
+              <p className="text-xs text-muted">
+                Jendela data {syncStatus.data.windowDays} hari terakhir · otomatis disinkronkan saat impor riwayat Olsera dan jadwal harian 03:00 WIB.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              <Badge tone={syncStatus.data.recoOnline ? 'success' : 'danger'}>
+                {syncStatus.data.recoOnline ? 'Layanan AI Online' : 'Layanan AI Offline'}
+              </Badge>
+              <Badge tone={syncStatus.data.needsSync ? 'warning' : 'primary'}>
+                {syncStatus.data.needsSync
+                  ? `${formatNumber(syncStatus.data.unsyncedOrders)} transaksi belum disinkronkan`
+                  : 'Data Tersinkron'}
+              </Badge>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+            <StatTile
+              label="Total transaksi lunas"
+              value={formatNumber(syncStatus.data.totalPaidOrders)}
+              note={`Digital ${formatNumber(syncStatus.data.digitalOrders)} · Olsera ${formatNumber(syncStatus.data.olseraImportOrders)}`}
+            />
+            <StatTile
+              label="Keranjang latih (≥2 menu)"
+              value={`${formatNumber(syncStatus.data.multiItemBaskets)} / ${syncStatus.data.minBasketsRequired}`}
+              note={syncStatus.data.readyForFpGrowth ? 'Siap latih FP-Growth' : 'Belum cukup untuk FP-Growth'}
+            />
+            <StatTile
+              label="Menu aktif terdaftar"
+              value={formatNumber(syncStatus.data.activeMenuItems)}
+              note={
+                syncStatus.data.archivedOrderItemsCount > 0
+                  ? `${formatNumber(syncStatus.data.archivedOrderItemsCount)} baris item terarsip diabaikan`
+                  : 'Semua item transaksi cocok menu aktif'
+              }
+            />
+            <StatTile
+              label="Transaksi baru"
+              value={formatNumber(syncStatus.data.unsyncedOrders)}
+              note={syncStatus.data.needsSync ? 'Tekan Sinkronkan Data AI' : 'Sudah masuk model terakhir'}
+            />
+          </div>
+
+          {!syncStatus.data.readyForFpGrowth && (
+            <p className="text-xs text-muted">
+              Belum cukup transaksi multi-item untuk FP-Growth (butuh minimal {syncStatus.data.minBasketsRequired} pesanan lunas dengan ≥2 menu aktif). Anda bisa{' '}
+              <Link href="/admin/sync" className="font-bold text-primary underline">
+                mengimpor riwayat transaksi Olsera
+              </Link>{' '}
+              agar model AI langsung terisi dan tersinkron otomatis.
+            </p>
+          )}
+        </Card>
+      )}
 
       <Section title="Model Aktif" query={model} isEmpty={() => false}>
         {(m) => (
@@ -101,7 +193,11 @@ export function RecommendationsAdmin() {
               <StatTile label="Cakupan menu" value={formatPercent(m.coveragePercent)} />
               <StatTile wide label="Jumlah aturan" value={formatNumber(m.rulesCount)} note={`${formatNumber(m.trainingTransactions)} transaksi latih`} />
             </div>
-            <p className="text-xs text-muted">Terakhir dilatih {trainedAtFormat.format(new Date(m.trainedAt))} WIB.</p>
+            <p className="text-xs text-muted">
+              {m.trainedAt
+                ? `Terakhir dilatih ${trainedAtFormat.format(new Date(m.trainedAt))} WIB.`
+                : 'Model belum pernah dilatih. Impor riwayat transaksi atau tekan Sinkronkan Data AI.'}
+            </p>
           </>
         )}
       </Section>
@@ -177,7 +273,7 @@ export function RecommendationsAdmin() {
 
       <Section
         title="Aturan Asosiasi"
-        description="Support, confidence, dan lift tiap pasangan menu."
+        description="Support, confidence, dan lift tiap pasangan menu aktif."
         query={rules}
         isEmpty={(d) => d.length === 0}
       >

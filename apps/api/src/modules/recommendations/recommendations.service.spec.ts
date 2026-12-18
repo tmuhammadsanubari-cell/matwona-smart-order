@@ -14,6 +14,7 @@ describe('RecommendationsService', () => {
     mockPrisma = {
       recommendationRule: {
         findMany: vi.fn().mockResolvedValue([]),
+        count: vi.fn().mockResolvedValue(0),
       },
       recommendationModel: {
         findFirst: vi.fn().mockResolvedValue(null),
@@ -26,12 +27,15 @@ describe('RecommendationsService', () => {
       },
       orderItem: {
         groupBy: vi.fn().mockResolvedValue([]),
+        findMany: vi.fn().mockResolvedValue([]),
+        count: vi.fn().mockResolvedValue(0),
       },
       menuItem: {
         findMany: vi.fn().mockResolvedValue([
           { id: 'item-1', name: 'Es Teh Manis', price: 8000, imageUrl: null },
           { id: 'item-2', name: 'Lemon Tea', price: 10000, imageUrl: null },
         ]),
+        count: vi.fn().mockResolvedValue(46),
       },
     };
 
@@ -89,21 +93,25 @@ describe('RecommendationsService', () => {
   });
 
   describe('getRules', () => {
-    it('returns seeded default rules when DB has none', async () => {
+    it('mengembalikan daftar kosong (bukan aturan hardcoded palsu) bila belum ada rule aktif di DB', async () => {
       const rules = await service.getRules(outletId);
-      expect(rules.length).toBeGreaterThan(0);
-      expect(rules[0]?.category).toBe('Paket Komplit Minuman');
+      expect(mockPrisma.recommendationRule.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { outletId, isActive: true } }),
+      );
+      expect(rules).toEqual([]);
     });
   });
 
   describe('getModelStatus', () => {
-    it('mengembalikan angka nol (bukan metrik tetap palsu) bila belum ada model terlatih', async () => {
+    it('mengembalikan angka nol & trainedAt null bila belum ada model terlatih', async () => {
       const status = await service.getModelStatus(outletId);
       expect(mockPrisma.recommendationModel.findFirst).toHaveBeenCalledWith({
         where: { outletId },
         orderBy: { createdAt: 'desc' },
       });
       expect(status.activeModel).toBe('belum-dilatih');
+      expect(status.trainedAt).toBeNull();
+      expect(status.trainingTransactions).toBe(0);
       expect(status.rulesCount).toBe(0);
       expect(status.hitRateAt3).toBe(0);
       expect(status.precisionAt3).toBe(0);
@@ -143,6 +151,67 @@ describe('RecommendationsService', () => {
           triggered: true,
           message: 'Model berhasil dilatih ulang. 12 aturan aktif.',
         });
+      } finally {
+        fetchSpy.mockRestore();
+      }
+    });
+  });
+
+  describe('getSyncStatus & syncData', () => {
+    it('menghitung jumlah keranjang multi-item aktif dan status koneksi reco', async () => {
+      mockPrisma.order.count
+        .mockResolvedValueOnce(15)
+        .mockResolvedValueOnce(5)
+        .mockResolvedValueOnce(10);
+      mockPrisma.orderItem.findMany.mockResolvedValueOnce([
+        { orderId: 'o1', menuItemId: 'm1' },
+        { orderId: 'o1', menuItemId: 'm2' },
+        { orderId: 'o2', menuItemId: 'm1' },
+      ]);
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({ ok: true } as Response);
+      try {
+        const status = await service.getSyncStatus(outletId);
+        expect(status.recoOnline).toBe(true);
+        expect(status.totalPaidOrders).toBe(15);
+        expect(status.digitalOrders).toBe(5);
+        expect(status.olseraImportOrders).toBe(10);
+        expect(status.multiItemBaskets).toBe(1);
+        expect(status.readyForFpGrowth).toBe(false);
+        expect(status.needsSync).toBe(true);
+      } finally {
+        fetchSpy.mockRestore();
+      }
+    });
+
+    it('syncData menangani respons TRAINED maupun CACHE_SYNCED_ONLY dari FastAPI reco', async () => {
+      const fetchSpy = vi
+        .spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({
+            success: true,
+            data: { synced: true, trained: true, status: 'TRAINED', rule_count: 9, baskets_count: 42, model_version: 'fpg-20261218-130000' },
+          }),
+        } as Response)
+        .mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({
+            success: true,
+            data: { synced: true, trained: false, status: 'CACHE_SYNCED_ONLY', rule_count: 0, baskets_count: 4, min_baskets_required: 10, model_version: null },
+          }),
+        } as Response);
+
+      try {
+        const trained = await service.syncData(outletId);
+        expect(trained.synced).toBe(true);
+        expect(trained.trained).toBe(true);
+        expect(trained.ruleCount).toBe(9);
+
+        const cacheOnly = await service.syncData(outletId);
+        expect(cacheOnly.synced).toBe(true);
+        expect(cacheOnly.trained).toBe(false);
+        expect(cacheOnly.status).toBe('CACHE_SYNCED_ONLY');
+        expect(cacheOnly.message).toContain('4/10');
       } finally {
         fetchSpy.mockRestore();
       }
