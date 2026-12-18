@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { MATWONA_CATALOG, type PublicMenu } from 'shared';
-import { boardSections, buildMenuSections, formatK, startingPrice, toCatalog } from './landing-menu';
+import {
+  boardSections,
+  buildMenuSections,
+  filterAvailableSections,
+  formatK,
+  isNextImageOptimized,
+  startingPrice,
+  toCatalog,
+} from './landing-menu';
 
 const publicMenu = (categories: PublicMenu['categories']): PublicMenu => ({
   outlet: { id: '0192f0aa-1111-7000-8000-000000000001', slug: 'matwona', name: 'Matwona' },
@@ -80,5 +88,32 @@ describe('buildMenuSections (FR-012)', () => {
   it('formats prices the way the menu sheet does', () => {
     expect(formatK(19000)).toBe('19K');
     expect(formatK(27500)).toBe('27,5K');
+  });
+
+  it('respects admin-selected featuredCategoryIds and hideUnavailableOnLanding', () => {
+    const sections = buildMenuSections(
+      toCatalog(
+        publicMenu([
+          {
+            id: 'cat-tuna',
+            name: 'Olahan Tuna',
+            items: [{ ...item('1', 'Tuna Matah', 19000), isAvailable: false }],
+          },
+          { id: 'cat-kopi', name: 'Signature Coffee', items: [item('2', 'Kopi Butter', 18000)] },
+          { id: 'cat-camilan', name: 'Camilan', items: [item('3', 'Soft Cookies', 10000)] },
+        ]),
+      ),
+    );
+
+    expect(boardSections(sections, ['cat-camilan', 'cat-kopi']).map((s) => s.id)).toEqual([
+      'cat-camilan',
+      'cat-kopi',
+    ]);
+    expect(sections[0]!.entries[0]!.available).toBe(false);
+    expect(filterAvailableSections(sections, true).map((s) => s.id)).toEqual(['cat-kopi', 'cat-camilan']);
+    expect(isNextImageOptimized('/menu/tuna.png')).toBe(true);
+    expect(isNextImageOptimized('/api/uploads/menu/1.webp')).toBe(false);
+    expect(isNextImageOptimized('https://matwona.com/api/uploads/menu/1.webp')).toBe(false);
+    expect(isNextImageOptimized('https://res.cloudinary.com/demo/image/upload/x.webp')).toBe(true);
   });
 });

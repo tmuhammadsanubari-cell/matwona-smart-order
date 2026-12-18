@@ -1,10 +1,12 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import Link from 'next/link';
 import { useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   DEFAULT_LANDING_CONTENT,
   landingContentSchema,
+  type CategoryDto,
   type LandingContentDto,
 } from 'shared';
 import { Badge, Button, Card, Input, Textarea } from '@/components/ui';
@@ -47,8 +49,32 @@ export function LandingAdmin() {
 
 function LandingAdminForm({ initial }: { initial: LandingContentDto }) {
   const queryClient = useQueryClient();
-  const [form, setForm] = useState<LandingContentDto>(initial);
+  const [form, setForm] = useState<LandingContentDto>({ ...DEFAULT_LANDING_CONTENT, ...initial });
   const [notice, setNotice] = useState<Notice | null>(null);
+
+  const categoriesQuery = useQuery({
+    queryKey: ['admin-landing-categories'],
+    queryFn: () => staffFetch<CategoryDto[]>('/categories'),
+    retry: false,
+  });
+  const activeCategories = (Array.isArray(categoriesQuery.data) ? categoriesQuery.data : []).filter(
+    (c) => c.isActive && c.itemCount > 0,
+  );
+  const totalActiveItems = activeCategories.reduce((sum, c) => sum + c.itemCount, 0);
+  const selectedCategoryIds = form.featuredCategoryIds ?? [];
+
+  const toggleFeaturedCategory = (categoryId: string) => {
+    const exists = selectedCategoryIds.includes(categoryId);
+    if (exists) {
+      patch(
+        'featuredCategoryIds',
+        selectedCategoryIds.filter((id) => id !== categoryId),
+      );
+      return;
+    }
+    if (selectedCategoryIds.length >= 6) return;
+    patch('featuredCategoryIds', [...selectedCategoryIds, categoryId]);
+  };
 
   const saveMutation = useMutation({
     mutationFn: (payload: LandingContentDto) =>
@@ -351,11 +377,135 @@ function LandingAdminForm({ initial }: { initial: LandingContentDto }) {
         </div>
       </Card>
 
-      {/* 3. Langkah Cara Pesan */}
+      {/* 3. Papan Menu di Landing Page (Tersinkron Otomatis dari Kelola Menu) */}
+      <Card className="space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="text-base font-extrabold text-ink">3. Papan Menu di Landing Page</h2>
+            <p className="text-xs text-muted">
+              Daftar menu, harga, deskripsi, foto, dan status Habis di Beranda (<span className="font-mono">/</span>) dan Buku Menu (<span className="font-mono">/menu</span>) otomatis mengikuti data di halaman <strong>Kelola Menu</strong>.
+            </p>
+          </div>
+          <Badge tone="success">
+            {activeCategories.length > 0
+              ? `Otomatis Tersinkron · ${activeCategories.length} kategori · ${totalActiveItems} menu`
+              : 'Otomatis Tersinkron'}
+          </Badge>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-primary/25 bg-primary-soft/45 p-3.5">
+          <p className="text-xs font-semibold text-ink">
+            Mau tambah, ubah harga, ganti foto, atau tandai menu Habis? Edit langsung di <strong>Kelola Menu</strong> — perubahan otomatis tayang di landing page.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Link
+              href="/admin/menu"
+              className="inline-flex min-h-10 items-center rounded-control bg-primary px-3.5 text-xs font-extrabold text-cream hover:bg-primary-hover"
+            >
+              Kelola Daftar Menu &amp; Harga →
+            </Link>
+            <a
+              href="/menu"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex min-h-10 items-center rounded-control border border-line-strong bg-surface px-3.5 text-xs font-bold text-ink hover:bg-cream"
+            >
+              Lihat /menu Publik ↗
+            </a>
+          </div>
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Input
+            label="Label Atas Papan Menu"
+            value={form.menuBoardKicker ?? 'MENU FAVORIT'}
+            onChange={(e) => patch('menuBoardKicker', e.target.value)}
+            placeholder="MENU FAVORIT"
+          />
+          <Input
+            label="Judul Papan Menu"
+            value={form.menuBoardHeading ?? 'Papan menu'}
+            onChange={(e) => patch('menuBoardHeading', e.target.value)}
+            placeholder="Papan menu"
+          />
+        </div>
+
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs font-extrabold text-ink">
+              Kategori yang Tampil di Papan Menu Beranda ({selectedCategoryIds.length > 0 ? `${selectedCategoryIds.length} dipilih` : 'Otomatis 3 favorit'})
+            </p>
+            {selectedCategoryIds.length > 0 && (
+              <button
+                type="button"
+                onClick={() => patch('featuredCategoryIds', [])}
+                className="text-xs font-bold text-primary underline"
+              >
+                Reset ke otomatis
+              </button>
+            )}
+          </div>
+          <p className="text-xs text-muted">
+            Kosongkan semua pilihan untuk otomatis menampilkan 3 kategori favorit (Olahan Tuna, Bakmie Series, Signature Coffee). Atau centang hingga 6 kategori dari Kelola Menu.
+          </p>
+          {activeCategories.length > 0 ? (
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {activeCategories.map((cat) => {
+                const orderIndex = selectedCategoryIds.indexOf(cat.id);
+                const checked = orderIndex !== -1;
+                return (
+                  <label
+                    key={cat.id}
+                    className={`flex min-h-11 cursor-pointer items-center justify-between gap-2 rounded-control border px-3 py-2 text-xs font-bold transition ${
+                      checked
+                        ? 'border-primary bg-primary-soft/60 text-primary'
+                        : 'border-line bg-surface text-ink hover:bg-cream'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        disabled={!checked && selectedCategoryIds.length >= 6}
+                        onChange={() => toggleFeaturedCategory(cat.id)}
+                        className="size-4 accent-primary"
+                      />
+                      <span>{cat.name}</span>
+                    </span>
+                    <span className="shrink-0 text-[11px] font-semibold text-muted">
+                      {checked ? `#${orderIndex + 1} · ` : ''}
+                      {cat.itemCount} menu
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+          ) : (
+            <p className="text-xs text-muted">Kategori aktif dari Kelola Menu akan tampil di sini secara otomatis.</p>
+          )}
+        </div>
+
+        <label className="flex min-h-11 cursor-pointer items-start gap-2.5 rounded-control border border-line bg-cream/40 p-3 text-xs text-ink">
+          <input
+            type="checkbox"
+            checked={Boolean(form.hideUnavailableOnLanding)}
+            onChange={(e) => patch('hideUnavailableOnLanding', e.target.checked)}
+            className="mt-0.5 size-4 accent-primary"
+          />
+          <span>
+            <strong className="block font-extrabold">Sembunyikan menu yang sedang Habis di Landing Page &amp; /menu</strong>
+            <span className="text-muted">
+              Jika tidak dicentang, menu yang ditandai Habis di Kelola Menu atau Kasir tetap tampil dengan label &ldquo;Habis&rdquo;.
+            </span>
+          </span>
+        </label>
+      </Card>
+
+      {/* 4. Langkah Cara Pesan */}
       <Card className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-base font-extrabold text-ink">3. Seksi Cara Pesan di Outlet</h2>
+            <h2 className="text-base font-extrabold text-ink">4. Seksi Cara Pesan di Outlet</h2>
             <p className="text-xs text-muted">Menjelaskan alur pemesanan QR di meja untuk pelanggan baru.</p>
           </div>
           <Button
@@ -410,11 +560,11 @@ function LandingAdminForm({ initial }: { initial: LandingContentDto }) {
         </div>
       </Card>
 
-      {/* 4. Cerita Nama & Standar Dapur */}
+      {/* 5. Cerita Nama & Standar Dapur */}
       <Card className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-base font-extrabold text-ink">4. Cerita Brand &amp; Standar Dapur</h2>
+            <h2 className="text-base font-extrabold text-ink">5. Cerita Brand &amp; Standar Dapur</h2>
             <p className="text-xs text-muted">Bagian hijau di tengah halaman yang menjelaskan cerita nama dan pilar kualitas dapur.</p>
           </div>
         </div>
@@ -518,11 +668,11 @@ function LandingAdminForm({ initial }: { initial: LandingContentDto }) {
         </div>
       </Card>
 
-      {/* 5. FAQ */}
+      {/* 6. FAQ */}
       <Card className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-base font-extrabold text-ink">5. Pertanyaan Umum (FAQ)</h2>
+            <h2 className="text-base font-extrabold text-ink">6. Pertanyaan Umum (FAQ)</h2>
             <p className="text-xs text-muted">Pertanyaan yang sering ditanyakan pengunjung di beranda.</p>
           </div>
           <Button

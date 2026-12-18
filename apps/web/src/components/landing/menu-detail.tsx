@@ -4,7 +4,7 @@ import Image from 'next/image';
 import { useState } from 'react';
 import { BottomSheet } from '@/components/ui/bottom-sheet';
 import { cx } from '@/components/ui/cx';
-import { formatK, type MenuEntry } from '@/lib/landing-menu';
+import { formatK, isNextImageOptimized, type MenuEntry } from '@/lib/landing-menu';
 import { HeatPill } from './heat-pill';
 
 /** Detail menu (hanya baca): bottom sheet di HP, popup di tengah pada layar lebar. */
@@ -28,17 +28,30 @@ export function MenuDetail({ entry, category, onClose }: { entry: MenuEntry; cat
     >
       <div className="flex flex-col gap-3 pb-1">
         {imageUrl ? (
-          <Image src={imageUrl} alt={entry.name} width={640} height={400} sizes="(max-width: 640px) 100vw, 544px" className="aspect-16/10 w-full rounded-2xl object-cover sm:aspect-2/1" />
+          <Image
+            src={imageUrl}
+            alt={entry.name}
+            width={640}
+            height={400}
+            sizes="(max-width: 640px) 100vw, 544px"
+            unoptimized={!isNextImageOptimized(imageUrl)}
+            className="aspect-16/10 w-full rounded-2xl object-cover sm:aspect-2/1"
+          />
         ) : (
           <p className="flex aspect-16/7 items-center justify-center rounded-2xl bg-accent/16 text-sm font-bold">
             Foto menu belum tersedia
           </p>
         )}
         <p className="text-xs font-extrabold tracking-widest">{category}</p>
-        {(entry.heat || entry.best) && (
+        {(entry.heat || entry.best || !size.available) && (
           <div className="flex flex-wrap items-center gap-2">
             <HeatPill heat={entry.heat} />
             {entry.best && <span className="text-xs font-extrabold tracking-wider">★ BEST RECOMMEND</span>}
+            {!size.available && (
+              <span className="rounded-full bg-danger-soft px-2.5 py-0.5 text-xs font-extrabold text-danger-strong">
+                Sedang Habis
+              </span>
+            )}
           </div>
         )}
         <p className="text-base leading-relaxed">{entry.description}</p>

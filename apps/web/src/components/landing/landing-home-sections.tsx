@@ -3,6 +3,7 @@
 import Image from 'next/image';
 import Link from 'next/link';
 import { ActivePromos } from '@/components/menu/active-promos';
+import { isNextImageOptimized } from '@/lib/landing-menu';
 import { InstagramLink } from './instagram-link';
 import { MenuBoard } from './menu-board';
 import { MenuDataProvider } from './menu-data';
@@ -13,15 +14,6 @@ import { StartingPrice } from './starting-price';
 const KICKER = 'text-xs font-extrabold tracking-widest md:text-sm';
 const HEADING = 'font-hand text-5xl md:text-6xl';
 const SECTION = 'mx-auto max-w-6xl scroll-mt-4 px-5 py-14 sm:px-6 md:py-20';
-
-function isNextImageOptimized(url: string): boolean {
-  if (url.startsWith('/')) return true;
-  try {
-    return new URL(url).hostname === 'res.cloudinary.com';
-  } catch {
-    return false;
-  }
-}
 
 export function LandingHomeMain() {
   const content = useLandingContent();

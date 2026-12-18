@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useMemo, useState } from 'react';
 import { ErrorCode, formatRupiah } from 'shared';
 import type { CategoryDto, MenuItemDto } from 'shared';
@@ -143,6 +144,20 @@ export function MenuAdmin() {
           + Tambah Menu
         </Button>
       </AdminActions>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-primary/20 bg-primary-soft/45 px-3.5 py-2.5 text-xs">
+        <span className="font-semibold text-ink">
+          <strong className="text-primary">Tersinkron otomatis:</strong> perubahan menu, harga, foto, dan status Habis di sini langsung tampil di Landing Page (<span className="font-mono">/</span>), Buku Menu (<span className="font-mono">/menu</span>), dan QR Meja.
+        </span>
+        <div className="flex flex-wrap items-center gap-3 font-bold">
+          <Link href="/admin/landing" className="text-primary underline">
+            Atur Papan Menu Beranda
+          </Link>
+          <a href="/menu" target="_blank" rel="noopener noreferrer" className="text-ink underline">
+            Lihat /menu ↗
+          </a>
+        </div>
+      </div>
 
       {notice && (
         <p role="status" className="rounded-control bg-primary-soft p-3 text-sm font-semibold text-primary-hover">

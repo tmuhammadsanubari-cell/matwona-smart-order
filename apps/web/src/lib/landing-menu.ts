@@ -10,6 +10,8 @@ export interface MenuEntry extends LandingEntry {
 
 export interface MenuSection {
   id: string;
+  /** ID kategori tambahan yang ikut tergabung (mis. Non-Spicy -> Olahan Tuna). */
+  mergedIds?: string[];
   name: string;
   /** Nama pendek untuk chip kategori. */
   chipLabel: string;
@@ -39,10 +41,21 @@ export function toCatalog(menu: PublicMenu): CatalogSection[] {
       name: item.name,
       price: item.price,
       description: item.description ?? '',
+      isAvailable: item.isAvailable,
       ...(item.imageUrl ? { imageUrl: item.imageUrl } : {}),
       ...(item.spiceLevel ? { spiceLevel: item.spiceLevel } : {}),
     })),
   }));
+}
+
+/** Cek apakah URL foto didukung Next.js Image Optimizer (aset lokal statis atau Cloudinary). */
+export function isNextImageOptimized(url: string): boolean {
+  if (url.startsWith('/') && !url.startsWith('/api/')) return true;
+  try {
+    return new URL(url).hostname === 'res.cloudinary.com';
+  } catch {
+    return false;
+  }
 }
 
 /** "Pedas Level 1" = satu api di lembar menu, level 2 ke atas = dua api. */
@@ -54,14 +67,14 @@ function heatOf(spiceLevel: string | undefined, spicy: boolean): Heat {
 }
 
 /** Menyatukan "Non-Spicy" ke "Olahan Tuna" seperti di desain. */
-function mergeNonSpicy(catalog: CatalogSection[]): CatalogSection[] {
+function mergeNonSpicy(catalog: CatalogSection[]): Array<CatalogSection & { mergedIds?: string[] }> {
   const nonSpicy = catalog.find((section) => NON_SPICY_SECTION.test(section.name));
   if (!nonSpicy || !catalog.some((section) => TUNA_SECTION.test(section.name))) return catalog;
   return catalog
     .filter((section) => section !== nonSpicy)
     .map((section) =>
       TUNA_SECTION.test(section.name)
-        ? { ...section, items: [...section.items, ...nonSpicy.items] }
+        ? { ...section, mergedIds: [nonSpicy.id], items: [...section.items, ...nonSpicy.items] }
         : section,
     );
 }
@@ -72,6 +85,7 @@ export function buildMenuSections(catalog: CatalogSection[]): MenuSection[] {
     const isTuna = TUNA_SECTION.test(section.name);
     return {
       id: section.id,
+      ...(section.mergedIds ? { mergedIds: section.mergedIds } : {}),
       name,
       chipLabel: /telur/i.test(name) ? 'Nasi Telur' : name,
       entries: groupBySize(section.items).map((entry) => {
@@ -91,15 +105,44 @@ const BOARD_PREFERENCE = [/olahan tuna/i, /bakmie/i, /coffee|kopi/i];
 const ADD_ONS = /tambahan|alacarte/i;
 
 /**
- * Tiga kategori untuk papan menu beranda: tuna, bakmie, kopi. Bila admin mengganti atau belum membuat
- * kategori itu, sisanya diisi kategori lain (bukan tambahan) supaya papan tidak bolong.
+ * Kategori untuk papan menu beranda. Jika admin memilih kategori spesifik di Editor Landing Page
+ * (`featuredCategoryIds`), urutan pilihan admin dipakai langsung; bila kosong, otomatis memilih 3
+ * kategori unggulan (tuna, bakmie, kopi) lalu melengkapi dari kategori aktif lain.
  */
-export function boardSections(sections: MenuSection[]): MenuSection[] {
+export function boardSections(sections: MenuSection[], featuredCategoryIds?: readonly string[]): MenuSection[] {
+  if (featuredCategoryIds && featuredCategoryIds.length > 0) {
+    const byId = new Map<string, MenuSection>();
+    for (const section of sections) {
+      byId.set(section.id, section);
+      for (const extraId of section.mergedIds ?? []) byId.set(extraId, section);
+    }
+    const seen = new Set<string>();
+    const picked: MenuSection[] = [];
+    for (const id of featuredCategoryIds) {
+      const section = byId.get(id);
+      if (section && section.entries.length > 0 && !seen.has(section.id)) {
+        seen.add(section.id);
+        picked.push(section);
+      }
+    }
+    if (picked.length > 0) return picked.slice(0, 6);
+  }
   const preferred = BOARD_PREFERENCE.map((pattern) => sections.find((section) => pattern.test(section.name))).filter(
     (section) => section !== undefined,
   );
   const others = sections.filter((section) => !preferred.includes(section) && !ADD_ONS.test(section.name));
   return [...preferred, ...others].slice(0, 3);
+}
+
+/** Sembunyikan item/ukuran yang sedang Habis bila opsi `hideUnavailable` diaktifkan admin. */
+export function filterAvailableSections(sections: MenuSection[], hideUnavailable = false): MenuSection[] {
+  if (!hideUnavailable) return sections;
+  return sections
+    .map((section) => ({
+      ...section,
+      entries: section.entries.filter((entry) => entry.available),
+    }))
+    .filter((section) => section.entries.length > 0);
 }
 
 /** Harga porsi utama termurah (tuna, bakmie, nasi telur), bukan harga tambahan. */

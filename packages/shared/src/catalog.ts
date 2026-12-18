@@ -12,6 +12,8 @@ export interface CatalogItem {
   variantGroup?: string;
   variantLabel?: string;
   spiceLevel?: string;
+  /** Default true bila tidak diisi (katalog cetak bawaan). */
+  isAvailable?: boolean;
 }
 
 export interface CatalogSection {

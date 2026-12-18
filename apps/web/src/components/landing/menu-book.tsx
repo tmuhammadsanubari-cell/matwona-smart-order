@@ -2,16 +2,18 @@
 
 import { useState } from 'react';
 import { cx } from '@/components/ui/cx';
-import { formatK, type MenuEntry } from '@/lib/landing-menu';
+import { filterAvailableSections, formatK, type MenuEntry } from '@/lib/landing-menu';
 import { HeatPill } from './heat-pill';
 import { SearchIcon } from './icons';
 import { useMenuSections } from './menu-data';
 import { MenuDetail } from './menu-detail';
+import { useLandingContent } from './outlet-data';
 import { PrintedMenus } from './printed-menus';
 
 /** Daftar menu lengkap (hanya baca) dengan pencarian, chip kategori, dan detail. */
 export function MenuBook() {
-  const sections = useMenuSections();
+  const content = useLandingContent();
+  const sections = filterAvailableSections(useMenuSections(), content.hideUnavailableOnLanding);
   const [query, setQuery] = useState('');
   // Disimpan sebagai nama, bukan id: id berubah saat data API menggantikan katalog cadangan.
   const [category, setCategory] = useState<string | null>(null);
@@ -111,12 +113,20 @@ export function MenuBook() {
                   key={entry.key}
                   type="button"
                   onClick={() => setDetail({ entry, category: section.name })}
-                  className="flex min-h-11 w-full justify-between gap-4 border-t border-cream/25 py-3 text-left hover:bg-primary-hover"
+                  className={cx(
+                    'flex min-h-11 w-full justify-between gap-4 border-t border-cream/25 py-3 text-left hover:bg-primary-hover',
+                    !entry.available && 'opacity-75',
+                  )}
                 >
                   <span className="flex min-w-0 flex-col gap-1">
                     <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-base font-extrabold">
                       {entry.name}
                       <HeatPill heat={entry.heat} onDark />
+                      {!entry.available && (
+                        <span className="rounded-full bg-cream/20 px-2 py-0.5 text-[11px] font-extrabold tracking-wider text-cream">
+                          HABIS
+                        </span>
+                      )}
                     </span>
                     {entry.best && <span className="text-[11px] font-extrabold tracking-wider">★ BEST RECOMMEND</span>}
                     <span className="text-sm leading-snug text-cream/90">{entry.description}</span>
