@@ -1,6 +1,6 @@
+import time
 from contextlib import asynccontextmanager
 from datetime import datetime
-import time
 from zoneinfo import ZoneInfo
 
 from fastapi import Depends, FastAPI, Header, HTTPException
@@ -12,7 +12,7 @@ from app.services.popularity import time_slot
 WIB = ZoneInfo("Asia/Jakarta")
 MIN_TRAINING_BASKETS = 10
 
-# Cache per outlet_id: (rules, popular_by_slot) — dikosongkan tiap jam atau saat /internal/sync dipanggil.
+# Cache per outlet_id: (rules, popular_by_slot), disegarkan tiap jam atau via /internal/sync.
 _cache: dict[str, tuple[list[Rule], dict[str, list[str]]]] = {}
 
 
@@ -37,7 +37,7 @@ def _load_cache(outlet_id: str) -> tuple[list[Rule], dict[str, list[str]]]:
 def _retrain_outlet(
     outlet_id: str, timed_baskets: list[tuple[str, list[str]]] | None = None
 ) -> tuple[int, int, str | None]:
-    """Retrain FP-Growth untuk satu outlet; kembalikan (rule_count, baskets_count, model_version)."""
+    """Retrain FP-Growth satu outlet; kembalikan (rule_count, baskets_count, model_version)."""
     from app.db import load_baskets_with_time, save_training_result
     from app.services.evaluate import evaluate
     from app.services.miner import mine_rules
@@ -109,7 +109,8 @@ def _scheduled_retrain() -> None:
             try:
                 n_rules, n_baskets, version = _retrain_outlet(outlet_id)
                 print(
-                    f"[retrain] outlet={outlet_id} baskets={n_baskets} rules={n_rules} version={version}"
+                    f"[retrain] outlet={outlet_id} baskets={n_baskets} "
+                    f"rules={n_rules} version={version}"
                 )
             except Exception as e:
                 print(f"[retrain] outlet={outlet_id} gagal: {e}")
@@ -197,7 +198,7 @@ def recommend(outlet_id: str, cart_item_ids: str = "", limit: int = 3) -> dict:
 
 @app.post("/internal/sync", dependencies=[Depends(require_internal_key)])
 def sync_data(outlet_id: str) -> dict:
-    """Sinkronkan data transaksi & popularitas ke mesin AI, lalu latih FP-Growth bila data mencukupi."""
+    """Sinkronkan transaksi & popularitas ke AI, lalu latih FP-Growth bila data mencukupi."""
     from app.db import load_baskets_with_time
 
     _cache.pop(outlet_id, None)
@@ -251,7 +252,10 @@ def train(outlet_id: str) -> dict:
     if len(timed_baskets) < MIN_TRAINING_BASKETS:
         raise HTTPException(
             status_code=422,
-            detail=f"Data transaksi multi-item tidak cukup untuk training ({len(timed_baskets)}/{MIN_TRAINING_BASKETS} basket).",
+            detail=(
+                "Data transaksi multi-item tidak cukup untuk training "
+                f"({len(timed_baskets)}/{MIN_TRAINING_BASKETS} basket)."
+            ),
         )
 
     n_rules, n_baskets, version = _retrain_outlet(outlet_id, timed_baskets=timed_baskets)
