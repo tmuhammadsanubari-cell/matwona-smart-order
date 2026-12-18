@@ -1,11 +1,12 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { PosColumnMapping, PosSyncLogDto, PosSyncPreviewDto } from 'shared';
+import type { PosColumnMapping, PosSyncLogDto, PosSyncPreviewDto, TransactionCoverageDto } from 'shared';
 import { staffFetch } from '@/lib/staff-api';
 
 const MAPPING = ['admin', 'pos-sync', 'mapping', 'PRODUCT'] as const;
 const HISTORY = ['admin', 'pos-sync', 'history'] as const;
+const COVERAGE = ['admin', 'pos-sync', 'coverage'] as const;
 
 /** Pemetaan kolom tersimpan untuk impor produk (default server bila belum pernah disimpan). */
 export function useProductMapping() {
@@ -20,10 +21,21 @@ export function useSyncHistory() {
   return useQuery({ queryKey: HISTORY, queryFn: () => staffFetch<PosSyncLogDto[]>('/pos-sync/history') });
 }
 
+/** Ringkasan cakupan data transaksi Olsera yang sudah tercatat akumulatif. */
+export function useTransactionCoverage() {
+  return useQuery({
+    queryKey: COVERAGE,
+    queryFn: () => staffFetch<TransactionCoverageDto>('/pos-sync/transactions/coverage'),
+  });
+}
+
 /** Muat ulang riwayat setelah proses di luar mutasi (mis. unduh CSV ekspor). */
 export function useRefreshSyncHistory() {
   const queryClient = useQueryClient();
-  return () => void queryClient.invalidateQueries({ queryKey: HISTORY });
+  return () => {
+    void queryClient.invalidateQueries({ queryKey: HISTORY });
+    void queryClient.invalidateQueries({ queryKey: COVERAGE });
+  };
 }
 
 export function usePosSyncMutations() {

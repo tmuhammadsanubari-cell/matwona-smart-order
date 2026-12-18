@@ -54,12 +54,81 @@ function splitCsvLine(line: string, delimiter: string): string[] {
  * (server juga hanya membaca satu nilai per judul).
  */
 export function readCsvHeaders(text: string): string[] {
-  const firstLine = text.replace(/^﻿/, '').split(/\r?\n/).find((line) => line.trim() !== '');
+  const firstLine = text.replace(/^\uFEFF/, '').split(/\r?\n/).find((line) => line.trim() !== '');
   if (!firstLine) return [];
   const seen = new Set<string>();
   const headers: string[] = [];
   for (const cell of splitCsvLine(firstLine, detectDelimiter(firstLine))) {
     const header = cell.trim();
+    if (!header || seen.has(normalize(header))) continue;
+    seen.add(normalize(header));
+    headers.push(header);
+  }
+  return headers;
+}
+
+const KNOWN_PRODUCT_HEADER_HINTS = new Set([
+  'kode produk',
+  'id produk',
+  'product id',
+  'sku',
+  'kode sku',
+  'item sku',
+  'nama produk',
+  'nama',
+  'product name',
+  'product',
+  'item name',
+  'kategori',
+  'category',
+  'group',
+  'item group',
+  'harga jual',
+  'harga',
+  'price',
+  'stok',
+  'stock',
+  'sold qty',
+  'subtotal sales amount',
+]);
+
+/** Baca judul kolom dari file Excel (.xlsx) maupun CSV secara langsung di browser. */
+export async function readSpreadsheetHeaders(file: File): Promise<string[]> {
+  const isXlsx =
+    file.name.toLowerCase().endsWith('.xlsx') ||
+    file.type === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+
+  if (!isXlsx) {
+    return readCsvHeaders(await file.text());
+  }
+
+  const { default: readXlsxFile } = await import('read-excel-file/browser');
+  const sheets = await readXlsxFile(file);
+  let bestRow: string[] = [];
+  let bestScore = -1;
+
+  for (const sheet of sheets) {
+    const rows = sheet.data ?? [];
+    const scanLimit = Math.min(rows.length, 15);
+    for (let i = 0; i < scanLimit; i++) {
+      const cells = (rows[i] ?? []).map((cell) => (cell === null || cell === undefined ? '' : String(cell).trim())).filter(Boolean);
+      if (cells.length < 2) continue;
+      let matches = 0;
+      for (const c of cells) {
+        const norm = normalize(c).replace(/_/g, ' ');
+        if (KNOWN_PRODUCT_HEADER_HINTS.has(norm)) matches++;
+      }
+      const score = matches * 100 + cells.length;
+      if (score > bestScore) {
+        bestScore = score;
+        bestRow = cells;
+      }
+    }
+  }
+
+  const seen = new Set<string>();
+  const headers: string[] = [];
+  for (const header of bestRow) {
     if (!header || seen.has(normalize(header))) continue;
     seen.add(normalize(header));
     headers.push(header);

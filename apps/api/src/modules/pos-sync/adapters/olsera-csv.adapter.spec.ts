@@ -8,6 +8,136 @@ import {
   parseRupiah,
   SALES_REPORT_WARNING,
 } from './olsera-csv.adapter.js';
+import { isLegacyXlsBuffer, isXlsxBuffer } from './spreadsheet-parser.js';
+
+/** Bangun buffer .xlsx (ZIP STORE tanpa kompresi) valid untuk pengujian unit tanpa dependensi tambahan. */
+function buildMinimalXlsx(rows: string[][], sheetName = 'sales_details_by_date'): Buffer {
+  const xmlEscape = (s: string) =>
+    s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const colLetter = (idx: number) => {
+    let n = idx + 1;
+    let out = '';
+    while (n > 0) {
+      const rem = (n - 1) % 26;
+      out = String.fromCharCode(65 + rem) + out;
+      n = Math.floor((n - 1) / 26);
+    }
+    return out;
+  };
+  const sheetRowsXml = rows
+    .map(
+      (row, rIdx) =>
+        `<row r="${rIdx + 1}">${row
+          .map(
+            (val, cIdx) =>
+              `<c r="${colLetter(cIdx)}${rIdx + 1}" t="inlineStr"><is><t>${xmlEscape(val)}</t></is></c>`,
+          )
+          .join('')}</row>`,
+    )
+    .join('');
+
+  const files: Array<{ name: string; content: Buffer }> = [
+    {
+      name: '[Content_Types].xml',
+      content: Buffer.from(
+        '<?xml version="1.0" encoding="UTF-8"?>' +
+          '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+          '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+          '<Default Extension="xml" ContentType="application/xml"/>' +
+          '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
+          '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' +
+          '</Types>',
+      ),
+    },
+    {
+      name: '_rels/.rels',
+      content: Buffer.from(
+        '<?xml version="1.0" encoding="UTF-8"?>' +
+          '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+          '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>' +
+          '</Relationships>',
+      ),
+    },
+    {
+      name: 'xl/workbook.xml',
+      content: Buffer.from(
+        '<?xml version="1.0" encoding="UTF-8"?>' +
+          '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
+          `<sheets><sheet name="${xmlEscape(sheetName)}" sheetId="1" r:id="rId1"/></sheets>` +
+          '</workbook>',
+      ),
+    },
+    {
+      name: 'xl/_rels/workbook.xml.rels',
+      content: Buffer.from(
+        '<?xml version="1.0" encoding="UTF-8"?>' +
+          '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+          '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>' +
+          '</Relationships>',
+      ),
+    },
+    {
+      name: 'xl/worksheets/sheet1.xml',
+      content: Buffer.from(
+        '<?xml version="1.0" encoding="UTF-8"?>' +
+          `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${sheetRowsXml}</sheetData></worksheet>`,
+      ),
+    },
+  ];
+
+  // CRC32 tabel standar ZIP
+  const crcTable = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    crcTable[i] = c >>> 0;
+  }
+  const crc32 = (buf: Buffer) => {
+    let crc = 0xffffffff;
+    for (const b of buf) crc = crcTable[(crc ^ b) & 0xff]! ^ (crc >>> 8);
+    return (crc ^ 0xffffffff) >>> 0;
+  };
+
+  const localParts: Buffer[] = [];
+  const centralParts: Buffer[] = [];
+  let offset = 0;
+
+  for (const f of files) {
+    const nameBuf = Buffer.from(f.name, 'utf-8');
+    const crc = crc32(f.content);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt32LE(crc, 14);
+    local.writeUInt32LE(f.content.length, 18);
+    local.writeUInt32LE(f.content.length, 22);
+    local.writeUInt16LE(nameBuf.length, 26);
+    localParts.push(local, nameBuf, f.content);
+
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt32LE(crc, 16);
+    central.writeUInt32LE(f.content.length, 20);
+    central.writeUInt32LE(f.content.length, 24);
+    central.writeUInt16LE(nameBuf.length, 28);
+    central.writeUInt32LE(offset, 42);
+    centralParts.push(central, nameBuf);
+
+    offset += local.length + nameBuf.length + f.content.length;
+  }
+
+  const centralSize = centralParts.reduce((s, b) => s + b.length, 0);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(files.length, 8);
+  eocd.writeUInt16LE(files.length, 10);
+  eocd.writeUInt32LE(centralSize, 12);
+  eocd.writeUInt32LE(offset, 16);
+
+  return Buffer.concat([...localParts, ...centralParts, eocd]);
+}
 
 describe('OlseraCsvAdapter', () => {
   const adapter = new OlseraCsvAdapter();
@@ -163,6 +293,52 @@ INV-99,2026-12-01 18:00:00,Tuna Matah,2,38000`;
       expect(res.items).toHaveLength(1);
       expect(res.items[0]?.externalRef).toBe('INV-99');
       expect(res.items[0]?.lines[0]?.unitPrice).toBe(19000);
+    });
+
+    it('mendukung kolom asli Olsera sales_details_by_date: order time prioritas atas order date, prorate_discount_billing, dan lewati batal/retur/Total', async () => {
+      const csv = `order no,order date,order time,return date,item name,item sku,qty,price,add-on price,prorate_discount_billing,discount amount,amount,paid,payment type,order status
+BEDA26110700000005,2026-11-07 00:00:00,2026-11-07 16:10:56,,Ice Black Milk Tea,,1,18000,0,2700,0,15300,1,Qris by Netzme,Z
+BEDA26110700000005,2026-11-07 00:00:00,2026-11-07 16:10:56,,Es Kopi Susu,,1,17000,0,2550,0,14450,1,Qris by Netzme,Z
+BEDA26110700000006,2026-11-07 00:00:00,2026-11-07 17:00:00,,REG Nasi Tuna Dabu Dabu,,1,19000,0,0,0,19000,0,CASH,X
+BEDA26110700000007,2026-11-07 00:00:00,2026-11-07 17:05:00,2026-11-07,Es Teh Manis,,1,8000,0,0,0,8000,1,CASH,Z
+Total,,,,,,,,,,,56750,,,`;
+
+      const res = await adapter.pullTransactions({ file: Buffer.from(csv) });
+      expect(res.errors).toHaveLength(0);
+      expect(res.skippedVoidRows).toBe(2);
+      expect(res.items).toHaveLength(1);
+      const tx = res.items[0]!;
+      expect(tx.externalRef).toBe('BEDA26110700000005');
+      // 16:10:56 WIB = 09:10:56 UTC (bukan 00:00:00 dari order date!)
+      expect(tx.occurredAt.toISOString()).toBe('2026-11-07T09:10:56.000Z');
+      expect(tx.paymentMethod).toBe('Qris by Netzme');
+      expect(tx.total).toBe(29750);
+      expect(tx.lines[0]?.discountAmount).toBe(2700);
+      expect(tx.lines[1]?.discountAmount).toBe(2550);
+    });
+
+    it('membaca file biner Excel (.xlsx) asli langsung lewat read-excel-file dan menolak .xls lama dengan pesan jelas', async () => {
+      const xlsx = buildMinimalXlsx([
+        ['order no', 'order date', 'order time', 'item name', 'qty', 'price', 'prorate_discount_billing', 'amount', 'paid', 'payment type', 'order status'],
+        ['BEDA26110600000001', '2026-11-06 00:00:00', '2026-11-06 16:10:56', 'REG Nasi Tuna Dabu Dabu', '2', '19000', '0', '38000', '1', 'CASH', 'Z'],
+        ['BEDA26110600000001', '2026-11-06 00:00:00', '2026-11-06 16:10:56', 'Es Teh Manis', '1', '8000', '0', '8000', '1', 'CASH', 'Z'],
+      ]);
+      expect(isXlsxBuffer(xlsx)).toBe(true);
+
+      const res = await adapter.pullTransactions({ file: xlsx });
+      expect(res.fileFormat).toBe('xlsx');
+      expect(res.errors).toHaveLength(0);
+      expect(res.items).toHaveLength(1);
+      expect(res.items[0]?.externalRef).toBe('BEDA26110600000001');
+      expect(res.items[0]?.occurredAt.toISOString()).toBe('2026-11-06T09:10:56.000Z');
+      expect(res.items[0]?.total).toBe(46000);
+      expect(res.items[0]?.lines).toHaveLength(2);
+
+      const legacyXls = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0x00, 0x00]);
+      expect(isLegacyXlsBuffer(legacyXls)).toBe(true);
+      const legacyRes = await adapter.pullTransactions({ file: legacyXls });
+      expect(legacyRes.items).toHaveLength(0);
+      expect(legacyRes.errors[0]?.reason).toContain('.xls');
     });
   });
 

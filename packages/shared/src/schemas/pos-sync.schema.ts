@@ -219,10 +219,56 @@ export interface PosSyncLogDto {
   failedCount: number;
   fileName: string | null;
   userName: string;
+  dateFrom?: string | null;
+  dateTo?: string | null;
+  updatedCount?: number;
+  skippedCount?: number;
+}
+
+export type TransactionOverlapStatus = 'ALL_NEW' | 'PARTIAL_OVERLAP' | 'ALL_DUPLICATE' | 'OLDER_BACKFILL';
+export type TransactionDuplicateStrategy = 'skip' | 'update';
+
+export interface TransactionCoverageDto {
+  totalOlseraOrders: number;
+  totalDigitalOrders: number;
+  totalOlseraRevenue: number;
+  earliestDate: string | null;
+  latestDate: string | null;
+  monthlyBreakdown: Array<{
+    month: string;
+    orderCount: number;
+    totalAmount: number;
+  }>;
+  recentUploads: Array<{
+    id: string;
+    fileName: string | null;
+    createdAt: string;
+    userName: string;
+    status: PosSyncStatus;
+    importedCount: number;
+    updatedCount: number;
+    skippedCount: number;
+    failedCount: number;
+    dateFrom: string | null;
+    dateTo: string | null;
+  }>;
 }
 
 export interface TransactionPreviewDto {
   fileName: string;
+  fileFormat?: 'xlsx' | 'csv';
+  dateRange?: {
+    from: string | null;
+    to: string | null;
+  };
+  existingCoverage?: {
+    earliestDate: string | null;
+    latestDate: string | null;
+    totalOlseraOrders: number;
+  };
+  overlapStatus?: TransactionOverlapStatus;
+  overlapNotice?: string | null;
+  warnings?: string[];
   summary: {
     totalOrders: number;
     newOrders: number;
@@ -230,6 +276,9 @@ export interface TransactionPreviewDto {
     totalLines: number;
     totalAmount: number;
     errorCount: number;
+    matchedActiveItems?: number;
+    unmatchedArchivedItems?: number;
+    skippedVoidRows?: number;
   };
   sampleOrders: Array<{
     externalRef: string;

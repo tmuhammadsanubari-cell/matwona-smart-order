@@ -41,8 +41,19 @@ describe('PosSyncService', () => {
         findUnique: vi.fn(),
         findFirst: vi.fn(),
         findMany: vi.fn().mockResolvedValue([]),
+        aggregate: vi.fn().mockResolvedValue({
+          _count: { id: 0 },
+          _min: { paidAt: null },
+          _max: { paidAt: null },
+          _sum: { totalAmount: 0 },
+        }),
+        count: vi.fn().mockResolvedValue(0),
+        update: vi.fn().mockImplementation(({ where, data }) => Promise.resolve({ id: where.id, ...data })),
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),
         create: vi.fn().mockImplementation(({ data }) => Promise.resolve({ id: 'order-1', ...data })),
+      },
+      orderItem: {
+        deleteMany: vi.fn().mockResolvedValue({ count: 1 }),
       },
       $transaction: vi.fn().mockImplementation(async (cb) => cb(mockPrisma)),
     };
@@ -416,8 +427,169 @@ describe('PosSyncService', () => {
         totalLines: 2,
         totalAmount: 55000,
         errorCount: 0,
+        matchedActiveItems: 0,
+        unmatchedArchivedItems: 2,
+        skippedVoidRows: 0,
       });
+      expect(preview.overlapStatus).toBe('PARTIAL_OVERLAP');
+      expect(preview.overlapNotice).toContain('tumpang tindih');
       expect(mockPrisma.order.create).not.toHaveBeenCalled();
+    });
+
+    it('previewTransactions mendeteksi ALL_DUPLICATE dan OLDER_BACKFILL serta mencocokkan alias menu aktif Olsera', async () => {
+      mockPrisma.menuItem.findMany.mockResolvedValue([
+        {
+          id: 'active-dabu',
+          name: 'Matwona Sambal Dabu-Dabu Reguler',
+          sku: 'TN-DAB-R',
+          olseraProductId: null,
+          isArchived: false,
+        },
+        {
+          id: 'archived-old-dabu',
+          name: 'REG Nasi Tuna Dabu Dabu',
+          sku: null,
+          olseraProductId: null,
+          isArchived: true,
+        },
+      ]);
+
+      mockAdapter.pullTransactions.mockResolvedValue({
+        fileFormat: 'xlsx',
+        items: [
+          {
+            externalRef: 'BEDA26110600000001',
+            occurredAt: new Date('2026-11-06T09:10:56.000Z'),
+            paymentMethod: 'CASH',
+            total: 19000,
+            lines: [{ name: 'REG Nasi Tuna Dabu Dabu', quantity: 1, unitPrice: 19000, discountAmount: 0 }],
+          },
+        ],
+        errors: [],
+        skippedVoidRows: 0,
+      });
+
+      // Kasus 1: semua transaksi sudah tercatat -> ALL_DUPLICATE
+      mockPrisma.order.findMany.mockResolvedValueOnce([{ id: 'o-dup', externalRef: 'BEDA26110600000001', source: 'OLSERA_IMPORT' }]);
+      const dupPreview = await service.previewTransactions(outletId, Buffer.from('xlsx'), 'olsera.xlsx');
+      expect(dupPreview.overlapStatus).toBe('ALL_DUPLICATE');
+      expect(dupPreview.overlapNotice).toContain('data lama');
+      expect(dupPreview.summary.matchedActiveItems).toBe(1);
+      expect(dupPreview.summary.unmatchedArchivedItems).toBe(0);
+
+      // Kasus 2: transaksi baru namun periode lebih lama dari data yang tercatat -> OLDER_BACKFILL
+      mockPrisma.order.findMany.mockResolvedValueOnce([]);
+      mockPrisma.order.aggregate.mockResolvedValueOnce({
+        _count: { id: 100 },
+        _min: { paidAt: new Date('2026-12-01T04:00:00.000Z') },
+        _max: { paidAt: new Date('2026-12-15T12:00:00.000Z') },
+        _sum: { totalAmount: 5000000 },
+      });
+      const olderPreview = await service.previewTransactions(outletId, Buffer.from('xlsx'), 'nov.xlsx');
+      expect(olderPreview.overlapStatus).toBe('OLDER_BACKFILL');
+      expect(olderPreview.overlapNotice).toContain('periode lebih lama');
+    });
+
+    it('importTransactions dengan duplicateStrategy="update" memperbarui rincian OLSERA_IMPORT tanpa menimpa DIGITAL', async () => {
+      mockPrisma.menuItem.findMany.mockResolvedValue([
+        {
+          id: 'active-kopi',
+          name: 'Kopi Susu Classic Ice',
+          sku: 'MN-KSCI',
+          olseraProductId: null,
+          price: 17000,
+          isArchived: false,
+        },
+      ]);
+      mockAdapter.pullTransactions.mockResolvedValue({
+        fileFormat: 'xlsx',
+        items: [
+          {
+            externalRef: 'BEDA-OLD-1',
+            occurredAt: new Date('2026-11-10T05:00:00.000Z'),
+            paymentMethod: 'Qris by Netzme',
+            total: 17000,
+            lines: [{ name: 'Es Kopi Susu', quantity: 1, unitPrice: 17000, discountAmount: 0 }],
+          },
+          {
+            externalRef: 'DIGITAL-SAFE-1',
+            occurredAt: new Date('2026-11-10T06:00:00.000Z'),
+            paymentMethod: 'QRIS',
+            total: 17000,
+            lines: [{ name: 'Es Kopi Susu', quantity: 1, unitPrice: 17000, discountAmount: 0 }],
+          },
+          {
+            externalRef: 'BEDA-NEW-2',
+            occurredAt: new Date('2026-11-11T05:00:00.000Z'),
+            paymentMethod: 'CASH',
+            total: 34000,
+            lines: [{ name: 'Es Kopi Susu', quantity: 2, unitPrice: 17000, discountAmount: 0 }],
+          },
+        ],
+        errors: [],
+      });
+
+      mockPrisma.order.findMany.mockResolvedValue([
+        { id: 'ord-ols-1', externalRef: 'BEDA-OLD-1', source: 'OLSERA_IMPORT' },
+        { id: 'ord-dig-1', externalRef: 'DIGITAL-SAFE-1', source: 'DIGITAL' },
+      ]);
+      mockPrisma.order.findFirst.mockResolvedValue(null);
+
+      const res = await service.importTransactions(outletId, Buffer.from('xlsx'), 'olsera.xlsx', userId, undefined, false, 'update');
+      expect(res.importedCount).toBe(1);
+      expect(res.updatedCount).toBe(1);
+      expect(res.skippedCount).toBe(1);
+      expect(mockPrisma.orderItem.deleteMany).toHaveBeenCalledWith({ where: { orderId: 'ord-ols-1' } });
+      expect(mockPrisma.order.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'ord-ols-1' },
+          data: expect.objectContaining({ totalAmount: 17000 }),
+        }),
+      );
+      expect(mockPrisma.menuItem.create).not.toHaveBeenCalled();
+    });
+
+    it('getTransactionCoverage mengembalikan rekap bulanan akumulatif dan riwayat unggahan', async () => {
+      mockPrisma.order.findMany.mockResolvedValue([
+        { paidAt: new Date('2026-11-10T05:00:00.000Z'), createdAt: new Date('2026-11-10T05:00:00.000Z'), totalAmount: 50000 },
+        { paidAt: new Date('2026-11-20T05:00:00.000Z'), createdAt: new Date('2026-11-20T05:00:00.000Z'), totalAmount: 30000 },
+        { paidAt: new Date('2026-12-03T05:00:00.000Z'), createdAt: new Date('2026-12-03T05:00:00.000Z'), totalAmount: 45000 },
+      ]);
+      mockPrisma.order.count.mockResolvedValue(12);
+      mockPrisma.posSyncLog.findMany.mockResolvedValue([
+        {
+          id: 'log-trx-1',
+          fileName: 'olsera-nov-des.xlsx',
+          createdAt: new Date('2026-12-18T06:00:00.000Z'),
+          status: SyncStatus.SUCCESS,
+          successCount: 3,
+          failedCount: 0,
+          triggeredBy: { name: 'Owner' },
+          previewPayload: {
+            dateRange: { from: '2026-11-10', to: '2026-12-03' },
+            importedCount: 3,
+            updatedCount: 0,
+            skippedCount: 0,
+          },
+        },
+      ]);
+
+      const cov = await service.getTransactionCoverage(outletId);
+      expect(cov.totalOlseraOrders).toBe(3);
+      expect(cov.totalDigitalOrders).toBe(12);
+      expect(cov.totalOlseraRevenue).toBe(125000);
+      expect(cov.earliestDate).toBe('2026-11-10');
+      expect(cov.latestDate).toBe('2026-12-03');
+      expect(cov.monthlyBreakdown).toEqual([
+        { month: '2026-12', orderCount: 1, totalAmount: 45000 },
+        { month: '2026-11', orderCount: 2, totalAmount: 80000 },
+      ]);
+      expect(cov.recentUploads[0]).toMatchObject({
+        fileName: 'olsera-nov-des.xlsx',
+        importedCount: 3,
+        dateFrom: '2026-11-10',
+        dateTo: '2026-12-03',
+      });
     });
 
     it('imports new orders from adapter and skips duplicates', async () => {

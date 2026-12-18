@@ -17,9 +17,50 @@ const fetchMock = vi.mocked(staffFetch);
 const ADMIN = { id: 'u1', outletId: 'o1', name: 'Owner', email: 'admin@matwona.local', role: 'ADMIN' };
 const SAVED_MAPPING = { 'kode produk': 'externalId', 'nama produk': 'name', 'harga jual': 'price', kategori: 'categoryName' };
 const CSV = 'Kode Produk,Nama Produk,Kategori,Harga Jual,Catatan\nOLS-1,Tuna Sambal Matah,Olahan Tuna,"Rp 45.000",pedas\n';
+const TRANSACTION_COVERAGE = {
+  totalOlseraOrders: 457,
+  totalDigitalOrders: 14,
+  totalOlseraRevenue: 34770130,
+  earliestDate: '2026-11-06',
+  latestDate: '2026-12-05',
+  monthlyBreakdown: [
+    { month: '2026-12', orderCount: 88, totalAmount: 6500000 },
+    { month: '2026-11', orderCount: 369, totalAmount: 28270130 },
+  ],
+  recentUploads: [
+    {
+      id: 'u-1',
+      fileName: 'Item Penjualan.xlsx',
+      createdAt: '2026-12-18T05:00:00.000Z',
+      userName: 'Owner',
+      status: 'SUCCESS',
+      importedCount: 457,
+      updatedCount: 0,
+      skippedCount: 0,
+      failedCount: 0,
+      dateFrom: '2026-11-06',
+      dateTo: '2026-12-05',
+    },
+  ],
+};
 const TRANSACTION_PREVIEW = {
-  fileName: 'transaksi.csv',
-  summary: { totalOrders: 3, newOrders: 2, duplicateOrders: 1, totalLines: 5, totalAmount: 150000, errorCount: 1 },
+  fileName: 'transaksi.xlsx',
+  fileFormat: 'xlsx' as const,
+  dateRange: { from: '2026-11-06', to: '2026-12-05' },
+  overlapStatus: 'PARTIAL_OVERLAP' as const,
+  overlapNotice:
+    'Terdeteksi data lama yang tumpang tindih (2026-11-06 s/d 2026-12-05): 1 transaksi sudah tercatat sebelumnya dan 2 transaksi adalah data baru.',
+  summary: {
+    totalOrders: 3,
+    newOrders: 2,
+    duplicateOrders: 1,
+    totalLines: 5,
+    totalAmount: 150000,
+    errorCount: 1,
+    matchedActiveItems: 4,
+    unmatchedArchivedItems: 1,
+    skippedVoidRows: 0,
+  },
   sampleOrders: [
     { externalRef: 'INV-001', occurredAt: '2026-11-20T05:00:00.000Z', paymentMethod: 'CASHIER', itemCount: 2, total: 90000, isDuplicate: false },
   ],
@@ -63,7 +104,7 @@ const call = (path: string, method?: string) =>
 
 async function uploadCsv(content = CSV, name = 'produk.csv') {
   await waitFor(() => expect(call('/pos-sync/mapping?entity=PRODUCT')).toBeTruthy());
-  const input = (await screen.findByText('Pilih file export produk Olsera (.csv)')).closest('label')!.querySelector('input')!;
+  const input = (await screen.findByText('Pilih file export produk Olsera (.xlsx / .csv)')).closest('label')!.querySelector('input')!;
   await waitFor(() => expect(input.disabled).toBe(false));
   fireEvent.change(input, { target: { files: [new File([content], name, { type: 'text/csv' })] } });
 }
@@ -82,6 +123,7 @@ beforeEach(() => {
     if (path === '/pos-sync/preview') return PREVIEW;
     if (path === '/pos-sync/apply') return { applied: 2 };
     if (path === '/pos-sync/history') return [LOG];
+    if (path === '/pos-sync/transactions/coverage') return TRANSACTION_COVERAGE;
     return undefined;
   });
 });
@@ -89,7 +131,7 @@ beforeEach(() => {
 describe('Admin sinkronisasi Olsera (FR-013, FR-014, S2-10)', () => {
   it('tanpa file: tidak ada pemetaan, pratinjau, atau data contoh', async () => {
     renderPage();
-    expect(await screen.findByText('Pilih file export produk Olsera (.csv)')).toBeTruthy();
+    expect(await screen.findByText('Pilih file export produk Olsera (.xlsx / .csv)')).toBeTruthy();
     expect(screen.queryByText('2 · Pemetaan Kolom')).toBeNull();
     expect(screen.queryByText('3 · Pratinjau Perubahan')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Terapkan ke Menu' })).toBeNull();
@@ -192,7 +234,7 @@ describe('Admin sinkronisasi Olsera (FR-013, FR-014, S2-10)', () => {
   it('file tanpa judul kolom → pesan error', async () => {
     renderPage();
     await uploadCsv('\n\n', 'kosong.csv');
-    expect(await screen.findByText('File CSV kosong atau tidak punya baris judul kolom.')).toBeTruthy();
+    expect(await screen.findByText('File CSV/Excel kosong atau tidak punya baris judul kolom.')).toBeTruthy();
     expect(screen.queryByText('2 · Pemetaan Kolom')).toBeNull();
   });
 
@@ -233,7 +275,7 @@ describe('Admin sinkronisasi Olsera (FR-013, FR-014, S2-10)', () => {
 
   it('judul halaman hanya tampil sekali', async () => {
     renderPage();
-    await screen.findByText('Pilih file export produk Olsera (.csv)');
+    await screen.findByText('Pilih file export produk Olsera (.xlsx / .csv)');
     expect(screen.getAllByRole('heading', { name: 'Sinkronisasi Olsera' })).toHaveLength(1);
   });
 
@@ -311,24 +353,73 @@ describe('Template, menu tidak ada di file, dan impor transaksi (FR-013, FR-014)
     expect(screen.getByText('Tuna Dabu-Dabu')).toBeTruthy();
   });
 
-  it('riwayat transaksi dipratinjau dulu, baru diimpor setelah dikonfirmasi', async () => {
+  it('riwayat transaksi menampilkan cakupan akumulatif, notifikasi data lama, dan impor setelah dikonfirmasi', async () => {
     handler = (path) => {
       if (path === '/pos-sync/transactions/preview') return TRANSACTION_PREVIEW;
-      if (path === '/pos-sync/transactions/import') return { importedCount: 2, skippedCount: 1, errors: [] };
+      if (path === '/pos-sync/transactions/import') return { importedCount: 2, updatedCount: 0, skippedCount: 1, errors: [] };
       return undefined;
     };
     renderPage();
     fireEvent.click(await screen.findByRole('tab', { name: 'Impor Transaksi' }));
-    const file = new File(['x'], 'transaksi.csv', { type: 'text/csv' });
-    fireEvent.change(screen.getByLabelText('File riwayat transaksi (.csv)'), { target: { files: [file] } });
+    expect(await screen.findByText('Data Olsera yang Sudah Tercatat (Akumulatif)')).toBeTruthy();
+    expect(screen.getByText('457 transaksi')).toBeTruthy();
+
+    const file = new File(['x'], 'transaksi.xlsx', {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+    fireEvent.change(screen.getByLabelText('File riwayat transaksi (.xlsx atau .csv)'), { target: { files: [file] } });
 
     const section = await screen.findByRole('region', { name: 'Pratinjau transaksi' });
+    expect(within(section).getByText('Perhatian: Terdeteksi Data Lama yang Tumpang Tindih')).toBeTruthy();
     expect(within(section).getByText('INV-001')).toBeTruthy();
     expect(within(section).getByText('Tanggal tidak dikenali')).toBeTruthy();
     expect(call('/pos-sync/transactions/import')).toBeUndefined();
 
     fireEvent.click(within(section).getByRole('button', { name: 'Impor 2 Transaksi' }));
     expect(await screen.findByText('2 transaksi diimpor, 1 dilewati karena sudah ada.')).toBeTruthy();
-    expect((call('/pos-sync/transactions/import', 'POST')![1]!.body as FormData).get('file')).toBeInstanceOf(File);
+    const sentForm = call('/pos-sync/transactions/import', 'POST')![1]!.body as FormData;
+    expect(sentForm.get('file')).toBeInstanceOf(File);
+    expect(sentForm.get('duplicateStrategy')).toBe('skip');
+  });
+
+  it('file ALL_DUPLICATE meminta konfirmasi eksplisit sebelum memperbarui data lama', async () => {
+    handler = (path) => {
+      if (path === '/pos-sync/transactions/preview') {
+        return {
+          ...TRANSACTION_PREVIEW,
+          overlapStatus: 'ALL_DUPLICATE',
+          overlapNotice: 'Ini adalah data lama: seluruh 3 transaksi sudah tercatat.',
+          summary: { ...TRANSACTION_PREVIEW.summary, newOrders: 0, duplicateOrders: 3 },
+        };
+      }
+      if (path === '/pos-sync/transactions/import') {
+        return { importedCount: 0, updatedCount: 3, skippedCount: 0, errors: [] };
+      }
+      return undefined;
+    };
+    renderPage();
+    fireEvent.click(await screen.findByRole('tab', { name: 'Impor Transaksi' }));
+    const file = new File(['x'], 'lama.xlsx', {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+    fireEvent.change(screen.getByLabelText('File riwayat transaksi (.xlsx atau .csv)'), { target: { files: [file] } });
+
+    const section = await screen.findByRole('region', { name: 'Pratinjau transaksi' });
+    expect(within(section).getByText('Perhatian: Ini adalah Data Lama (Semua Sudah Tercatat)')).toBeTruthy();
+    // Default 'skip' punya 0 transaksi baru -> tombol terkunci
+    expect((within(section).getByRole('button', { name: 'Impor 0 Transaksi' }) as HTMLButtonElement).disabled).toBe(true);
+
+    // Pilih perbarui data lama -> masih butuh centang konfirmasi
+    fireEvent.click(within(section).getByLabelText(/Tambahkan Baru & Perbarui Data Lama/i));
+    const updateBtn = within(section).getByRole('button', { name: 'Perbarui 3 Transaksi Lama' }) as HTMLButtonElement;
+    expect(updateBtn.disabled).toBe(true);
+
+    fireEvent.click(within(section).getByLabelText(/Ya, saya paham ini memuat data lama/i));
+    expect(updateBtn.disabled).toBe(false);
+    fireEvent.click(updateBtn);
+
+    expect(await screen.findByText('0 transaksi diimpor, 3 data lama diperbarui.')).toBeTruthy();
+    const sentForm = call('/pos-sync/transactions/import', 'POST')![1]!.body as FormData;
+    expect(sentForm.get('duplicateStrategy')).toBe('update');
   });
 });

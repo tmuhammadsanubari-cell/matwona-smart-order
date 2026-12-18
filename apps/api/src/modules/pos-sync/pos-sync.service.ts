@@ -6,6 +6,9 @@ import {
   type PosSyncMissingItem,
   type PosSyncPreviewDto,
   type RecommendationSyncResultDto,
+  type TransactionCoverageDto,
+  type TransactionDuplicateStrategy,
+  type TransactionOverlapStatus,
   type TransactionPreviewDto,
 } from 'shared';
 import {
@@ -32,10 +35,12 @@ import {
 import {
   POS_SYNC_ADAPTER,
   type ExternalProduct,
+  type ExternalTransaction,
   type PaidOrderForPos,
   type PosSyncAdapter,
   type RowError,
 } from './adapters/pos-sync.adapter.js';
+import { normalizeMenuName, OLSERA_ITEM_NAME_TO_SKU } from './adapters/spreadsheet-parser.js';
 
 export type DiffProduct = PosSyncDiffRow;
 export type PreviewResult = PosSyncPreviewDto;
@@ -50,30 +55,94 @@ type MatchableMenuItem = {
 
 /**
  * Bangun indeks pencocokan item menu yang seragam untuk previewProducts, applyProducts,
- * dan importTransactions (#137, #138). Item aktif selalu menang bila nama sama dengan item terarsip.
+ * dan importTransactions (#137, #138). Item aktif selalu menang bila nama/SKU sama dengan item terarsip.
  */
 function indexMenuItems<T extends MatchableMenuItem>(items: T[]) {
   const byOlsera = new Map<string, T>();
   const bySku = new Map<string, T>();
   const byName = new Map<string, T>();
+  const byNormalizedName = new Map<string, T>();
   const ordered = [...items].sort((a, b) => Number(Boolean(b.isArchived)) - Number(Boolean(a.isArchived)));
   for (const item of ordered) {
     byName.set(item.name.trim().toLowerCase(), item);
-    if (item.sku) bySku.set(item.sku, item);
+    byNormalizedName.set(normalizeMenuName(item.name), item);
+    if (item.sku) bySku.set(item.sku.trim().toUpperCase(), item);
     if (item.olseraProductId) byOlsera.set(item.olseraProductId, item);
   }
-  return { byOlsera, bySku, byName };
+  return { byOlsera, bySku, byName, byNormalizedName };
+}
+
+function registerMenuItem<T extends MatchableMenuItem>(
+  index: ReturnType<typeof indexMenuItems<T>>,
+  item: T,
+): void {
+  index.byName.set(item.name.trim().toLowerCase(), item);
+  index.byNormalizedName.set(normalizeMenuName(item.name), item);
+  if (item.sku) index.bySku.set(item.sku.trim().toUpperCase(), item);
+  if (item.olseraProductId) index.byOlsera.set(item.olseraProductId, item);
 }
 
 function findMatchingMenuItem<T extends MatchableMenuItem>(
-  index: { byOlsera: Map<string, T>; bySku: Map<string, T>; byName: Map<string, T> },
+  index: ReturnType<typeof indexMenuItems<T>>,
   lookup: { externalId?: string; sku?: string; name: string },
+  options?: { useOlseraAliases?: boolean },
 ): T | undefined {
-  return (
+  const skuKey = lookup.sku?.trim().toUpperCase();
+  const normName = normalizeMenuName(lookup.name);
+  const direct =
     (lookup.externalId ? index.byOlsera.get(lookup.externalId) : undefined) ??
-    (lookup.sku ? index.bySku.get(lookup.sku) : undefined) ??
-    index.byName.get(lookup.name.trim().toLowerCase())
-  );
+    (skuKey ? index.bySku.get(skuKey) : undefined) ??
+    index.byName.get(lookup.name.trim().toLowerCase()) ??
+    index.byNormalizedName.get(normName);
+
+  if (direct && !direct.isArchived) return direct;
+
+  if (options?.useOlseraAliases) {
+    const aliasSku = OLSERA_ITEM_NAME_TO_SKU[normName];
+    if (aliasSku) {
+      const aliased = index.bySku.get(aliasSku.toUpperCase());
+      if (aliased && !aliased.isArchived) return aliased;
+      if (!direct && aliased) return aliased;
+    }
+  }
+
+  return direct;
+}
+
+function computeWibDateRange(dates: Date[]): { from: string | null; to: string | null } {
+  if (dates.length === 0) return { from: null, to: null };
+  let minMs = Number.POSITIVE_INFINITY;
+  let maxMs = Number.NEGATIVE_INFINITY;
+  for (const d of dates) {
+    const ms = d.getTime();
+    if (Number.isNaN(ms)) continue;
+    if (ms < minMs) minMs = ms;
+    if (ms > maxMs) maxMs = ms;
+  }
+  if (!Number.isFinite(minMs) || !Number.isFinite(maxMs)) return { from: null, to: null };
+  return { from: wibDate(new Date(minMs)), to: wibDate(new Date(maxMs)) };
+}
+
+function chunkArray<T>(items: T[], size = 1000): T[][] {
+  const chunks: T[][] = [];
+  for (let i = 0; i < items.length; i += size) {
+    chunks.push(items.slice(i, i + size));
+  }
+  return chunks;
+}
+
+interface TransactionLogPayload {
+  dateRange?: { from?: string | null; to?: string | null };
+  importedCount?: number;
+  updatedCount?: number;
+  skippedCount?: number;
+  duplicateStrategy?: TransactionDuplicateStrategy;
+  fileFormat?: 'xlsx' | 'csv';
+}
+
+function readTransactionLogPayload(raw: unknown): TransactionLogPayload | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  return raw as TransactionLogPayload;
 }
 
 /** Hitung field yang benar-benar berubah bila `next` diterapkan; field `undefined` tidak ditimpa. */
@@ -351,7 +420,6 @@ export class PosSyncService {
 
       const syncedAt = new Date();
       for (const item of items) {
-        const lowerName = item.name.trim().toLowerCase();
         const existingItem = findMatchingMenuItem(itemIndex, item);
 
         if (existingItem) {
@@ -379,9 +447,7 @@ export class PosSyncService {
             },
           });
           const merged = { ...(updated ?? existingItem), isArchived: false };
-          itemIndex.byName.set(lowerName, merged);
-          if (merged.sku) itemIndex.bySku.set(merged.sku, merged);
-          if (merged.olseraProductId) itemIndex.byOlsera.set(merged.olseraProductId, merged);
+          registerMenuItem(itemIndex, merged);
           if (willUnarchive) reactivatedCount++;
           updatedCount++;
         } else {
@@ -403,9 +469,7 @@ export class PosSyncService {
             },
           });
           if (created) {
-            itemIndex.byName.set(lowerName, created);
-            if (created.sku) itemIndex.bySku.set(created.sku, created);
-            if (created.olseraProductId) itemIndex.byOlsera.set(created.olseraProductId, created);
+            registerMenuItem(itemIndex, created);
           }
           createdCount++;
         }
@@ -502,24 +566,161 @@ export class PosSyncService {
     const logs = await this.prisma.posSyncLog.findMany({
       where: { outletId },
       orderBy: { createdAt: 'desc' },
-      take: 20,
+      take: 25,
       include: { triggeredBy: { select: { name: true, role: true } } },
     });
 
-    return logs.map((l) => ({
-      id: l.id,
-      createdAt: l.createdAt.toISOString(),
-      direction: l.direction === SyncDirection.PULL ? 'Tarik' : 'Kirim',
-      entity: l.entity === SyncEntity.PRODUCT ? 'Produk' : 'Transaksi',
-      status: l.status,
-      successCount: l.successCount,
-      failedCount: l.failedCount,
-      fileName: l.fileName,
-      userName: l.triggeredBy?.name ?? 'Sistem',
-    }));
+    return logs.map((l) => {
+      const payload = l.entity === SyncEntity.TRANSACTION ? readTransactionLogPayload(l.previewPayload) : null;
+      return {
+        id: l.id,
+        createdAt: l.createdAt.toISOString(),
+        direction: l.direction === SyncDirection.PULL ? 'Tarik' : 'Kirim',
+        entity: l.entity === SyncEntity.PRODUCT ? 'Produk' : 'Transaksi',
+        status: l.status,
+        successCount: l.successCount,
+        failedCount: l.failedCount,
+        fileName: l.fileName,
+        userName: l.triggeredBy?.name ?? 'Sistem',
+        ...(payload?.dateRange?.from !== undefined ? { dateFrom: payload.dateRange.from ?? null } : {}),
+        ...(payload?.dateRange?.to !== undefined ? { dateTo: payload.dateRange.to ?? null } : {}),
+        ...(payload?.updatedCount !== undefined ? { updatedCount: payload.updatedCount } : {}),
+        ...(payload?.skippedCount !== undefined ? { skippedCount: payload.skippedCount } : {}),
+      };
+    });
   }
 
-  /** Pratinjau file CSV riwayat transaksi tanpa mengubah database (FR-013, S2-09). */
+  private async getExistingOlseraSummary(outletId: string): Promise<{
+    earliestDate: string | null;
+    latestDate: string | null;
+    totalOlseraOrders: number;
+    totalOlseraRevenue: number;
+  }> {
+    if (!this.prisma.order.aggregate) {
+      return { earliestDate: null, latestDate: null, totalOlseraOrders: 0, totalOlseraRevenue: 0 };
+    }
+    const agg = await this.prisma.order.aggregate({
+      where: {
+        outletId,
+        source: OrderSource.OLSERA_IMPORT,
+        status: { not: OrderStatus.CANCELLED },
+      },
+      _count: { id: true },
+      _min: { paidAt: true },
+      _max: { paidAt: true },
+      _sum: { totalAmount: true },
+    });
+    return {
+      totalOlseraOrders: agg._count?.id ?? 0,
+      totalOlseraRevenue: agg._sum?.totalAmount ?? 0,
+      earliestDate: agg._min?.paidAt ? wibDate(agg._min.paidAt) : null,
+      latestDate: agg._max?.paidAt ? wibDate(agg._max.paidAt) : null,
+    };
+  }
+
+  /** Ringkasan cakupan data transaksi Olsera yang sudah tercatat (akumulatif per bulan + audit unggahan). */
+  async getTransactionCoverage(outletId: string): Promise<TransactionCoverageDto> {
+    const [olseraOrders, totalDigitalOrders, recentLogs] = await Promise.all([
+      this.prisma.order.findMany({
+        where: {
+          outletId,
+          source: OrderSource.OLSERA_IMPORT,
+          status: { not: OrderStatus.CANCELLED },
+        },
+        select: { paidAt: true, createdAt: true, totalAmount: true },
+      }),
+      this.prisma.order.count
+        ? this.prisma.order.count({
+            where: {
+              outletId,
+              source: OrderSource.DIGITAL,
+              paymentStatus: PaymentStatus.PAID,
+              status: { not: OrderStatus.CANCELLED },
+            },
+          })
+        : Promise.resolve(0),
+      this.prisma.posSyncLog.findMany({
+        where: {
+          outletId,
+          direction: SyncDirection.PULL,
+          entity: SyncEntity.TRANSACTION,
+          status: { in: [SyncStatus.SUCCESS, SyncStatus.PARTIAL] },
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 10,
+        include: { triggeredBy: { select: { name: true } } },
+      }),
+    ]);
+
+    let totalOlseraRevenue = 0;
+    const dates: Date[] = [];
+    const monthMap = new Map<string, { orderCount: number; totalAmount: number }>();
+
+    for (const o of olseraOrders) {
+      const when = o.paidAt ?? o.createdAt;
+      dates.push(when);
+      totalOlseraRevenue += o.totalAmount;
+      const month = wibDate(when).slice(0, 7);
+      const bucket = monthMap.get(month) ?? { orderCount: 0, totalAmount: 0 };
+      bucket.orderCount++;
+      bucket.totalAmount += o.totalAmount;
+      monthMap.set(month, bucket);
+    }
+
+    const { from: earliestDate, to: latestDate } = computeWibDateRange(dates);
+    const monthlyBreakdown = Array.from(monthMap.entries())
+      .sort(([a], [b]) => b.localeCompare(a))
+      .map(([month, stats]) => ({ month, ...stats }));
+
+    const recentUploads = recentLogs.map((l) => {
+      const payload = readTransactionLogPayload(l.previewPayload);
+      return {
+        id: l.id,
+        fileName: l.fileName,
+        createdAt: l.createdAt.toISOString(),
+        userName: l.triggeredBy?.name ?? 'Sistem',
+        status: l.status,
+        importedCount: payload?.importedCount ?? l.successCount,
+        updatedCount: payload?.updatedCount ?? 0,
+        skippedCount: payload?.skippedCount ?? 0,
+        failedCount: l.failedCount,
+        dateFrom: payload?.dateRange?.from ?? null,
+        dateTo: payload?.dateRange?.to ?? null,
+      };
+    });
+
+    return {
+      totalOlseraOrders: olseraOrders.length,
+      totalDigitalOrders,
+      totalOlseraRevenue,
+      earliestDate,
+      latestDate,
+      monthlyBreakdown,
+      recentUploads,
+    };
+  }
+
+  private async findExistingOrdersByRef(
+    outletId: string,
+    refs: string[],
+  ): Promise<Map<string, { id?: string; externalRef: string; source?: OrderSource }>> {
+    const map = new Map<string, { id?: string; externalRef: string; source?: OrderSource }>();
+    const uniqueRefs = Array.from(new Set(refs.filter(Boolean)));
+    for (const chunk of chunkArray(uniqueRefs, 1000)) {
+      const rows = await this.prisma.order.findMany({
+        where: { outletId, externalRef: { in: chunk } },
+        select: { id: true, externalRef: true, source: true },
+      });
+      for (const r of rows) {
+        if (r.externalRef) {
+          map.set(r.externalRef, { id: r.id, externalRef: r.externalRef, source: r.source });
+        }
+      }
+    }
+    return map;
+  }
+
+  /** Pratinjau file Excel (.xlsx) / CSV riwayat transaksi tanpa mengubah database (FR-013, S2-09). */
   async previewTransactions(
     outletId: string,
     fileBuffer: Buffer,
@@ -533,20 +734,25 @@ export class PosSyncService {
     });
 
     const refs = pullResult.items.map((t) => t.externalRef);
-    const existingRows =
-      refs.length > 0
-        ? await this.prisma.order.findMany({
-            where: { outletId, externalRef: { in: refs } },
-            select: { externalRef: true },
-          })
-        : [];
-    const existingRefs = new Set(existingRows.map((r) => r.externalRef).filter(Boolean));
+    const [existingByRef, existingItems, existingCoverage] = await Promise.all([
+      this.findExistingOrdersByRef(outletId, refs),
+      this.prisma.menuItem.findMany({
+        where: { outletId },
+        select: { id: true, name: true, sku: true, olseraProductId: true, isArchived: true },
+      }),
+      this.getExistingOlseraSummary(outletId),
+    ]);
+
+    const itemIndex = indexMenuItems(existingItems);
 
     let duplicateOrders = 0;
     let totalLines = 0;
     let totalAmount = 0;
+    let matchedActiveItems = 0;
+    let unmatchedArchivedItems = 0;
+
     const sampleOrders = pullResult.items.slice(0, 25).map((tx) => {
-      const isDuplicate = existingRefs.has(tx.externalRef);
+      const isDuplicate = existingByRef.has(tx.externalRef);
       return {
         externalRef: tx.externalRef,
         occurredAt: tx.occurredAt.toISOString(),
@@ -558,24 +764,158 @@ export class PosSyncService {
     });
 
     for (const tx of pullResult.items) {
-      if (existingRefs.has(tx.externalRef)) duplicateOrders++;
+      if (existingByRef.has(tx.externalRef)) duplicateOrders++;
       totalLines += tx.lines.length;
       totalAmount += tx.total;
+      for (const line of tx.lines) {
+        const matched = findMatchingMenuItem(
+          itemIndex,
+          { externalId: line.externalProductId, sku: line.sku, name: line.name },
+          { useOlseraAliases: true },
+        );
+        if (matched && !matched.isArchived) matchedActiveItems++;
+        else unmatchedArchivedItems++;
+      }
+    }
+
+    const totalOrders = pullResult.items.length;
+    const newOrders = totalOrders - duplicateOrders;
+    const dateRange = computeWibDateRange(pullResult.items.map((t) => t.occurredAt));
+    const rangeLabel =
+      dateRange.from && dateRange.to
+        ? dateRange.from === dateRange.to
+          ? dateRange.from
+          : `${dateRange.from} s/d ${dateRange.to}`
+        : 'periode tidak diketahui';
+
+    let overlapStatus: TransactionOverlapStatus = 'ALL_NEW';
+    let overlapNotice: string | null = null;
+
+    if (totalOrders > 0 && duplicateOrders === totalOrders) {
+      overlapStatus = 'ALL_DUPLICATE';
+      overlapNotice =
+        `Ini adalah data lama: seluruh ${duplicateOrders} transaksi pada file ini (${rangeLabel}) sudah pernah tercatat sebelumnya. ` +
+        'Apakah Anda tetap ingin melanjutkan untuk memperbarui rincian data lama tersebut, atau membatalkan?';
+    } else if (duplicateOrders > 0 && newOrders > 0) {
+      overlapStatus = 'PARTIAL_OVERLAP';
+      overlapNotice =
+        `Terdeteksi data lama yang tumpang tindih (${rangeLabel}): ${duplicateOrders} transaksi sudah tercatat sebelumnya dan ${newOrders} transaksi adalah data baru. ` +
+        'Data sebelumnya tidak akan hilang — Anda bisa menambahkan data baru saja (disarankan agar omzet tidak ganda) atau sekaligus memperbarui data lama.';
+    } else if (
+      newOrders > 0 &&
+      existingCoverage.latestDate &&
+      dateRange.to &&
+      dateRange.to < existingCoverage.latestDate
+    ) {
+      overlapStatus = 'OLDER_BACKFILL';
+      overlapNotice =
+        `File ini berisi data periode lebih lama (${rangeLabel}) dibanding data terbaru yang sudah tercatat (${existingCoverage.earliestDate ?? '-'} s/d ${existingCoverage.latestDate}). ` +
+        `Apakah Anda ingin melanjutkan? ${newOrders} transaksi ini akan ditambahkan ke arsip riwayat tanpa menghapus data yang sudah ada.`;
     }
 
     return {
-      fileName: fileName ?? 'olsera_transactions.csv',
+      fileName: fileName ?? 'olsera_transactions.xlsx',
+      ...(pullResult.fileFormat ? { fileFormat: pullResult.fileFormat } : {}),
+      dateRange,
+      existingCoverage: {
+        earliestDate: existingCoverage.earliestDate,
+        latestDate: existingCoverage.latestDate,
+        totalOlseraOrders: existingCoverage.totalOlseraOrders,
+      },
+      overlapStatus,
+      overlapNotice,
+      ...(pullResult.warnings && pullResult.warnings.length > 0 ? { warnings: pullResult.warnings } : {}),
       summary: {
-        totalOrders: pullResult.items.length,
-        newOrders: pullResult.items.length - duplicateOrders,
+        totalOrders,
+        newOrders,
         duplicateOrders,
         totalLines,
         totalAmount,
         errorCount: pullResult.errors.length,
+        matchedActiveItems,
+        unmatchedArchivedItems,
+        skippedVoidRows: pullResult.skippedVoidRows ?? 0,
       },
       sampleOrders,
       errors: pullResult.errors,
     };
+  }
+
+  private async buildImportedOrderPayload(
+    outletId: string,
+    tx: ExternalTransaction,
+    itemIndex: ReturnType<
+      typeof indexMenuItems<{
+        id: string;
+        name: string;
+        sku: string | null;
+        olseraProductId: string | null;
+        price: number;
+        isArchived: boolean;
+      }>
+    >,
+    defaultCategoryId: string,
+  ) {
+    const pmLower = (tx.paymentMethod ?? '').toLowerCase();
+    const paymentMethod = pmLower.includes('qris') ? PaymentMethod.QRIS : PaymentMethod.CASHIER;
+
+    const orderItemsData: Array<{
+      menuItemId: string;
+      itemNameSnapshot: string;
+      quantity: number;
+      unitPrice: number;
+      discountAmount: number;
+      lineTotal: number;
+    }> = [];
+
+    let subtotalAmount = 0;
+    let discountAmount = 0;
+
+    for (const line of tx.lines) {
+      let menuItem = findMatchingMenuItem(
+        itemIndex,
+        {
+          externalId: line.externalProductId,
+          sku: line.sku,
+          name: line.name,
+        },
+        { useOlseraAliases: true },
+      );
+
+      if (!menuItem) {
+        // Item tak dikenal dari riwayat transaksi dibuat terarsip & nonaktif agar tidak muncul/dipesan pelanggan (#137).
+        menuItem = await this.prisma.menuItem.create({
+          data: {
+            outletId,
+            categoryId: defaultCategoryId,
+            name: line.name,
+            sku: line.sku,
+            olseraProductId: line.externalProductId,
+            price: line.unitPrice,
+            isAvailable: false,
+            isArchived: true,
+          },
+          select: { id: true, name: true, sku: true, olseraProductId: true, price: true, isArchived: true },
+        });
+        registerMenuItem(itemIndex, menuItem);
+      }
+
+      const lineTotal = line.unitPrice * line.quantity - line.discountAmount;
+      subtotalAmount += line.unitPrice * line.quantity;
+      discountAmount += line.discountAmount;
+
+      orderItemsData.push({
+        menuItemId: menuItem.id,
+        itemNameSnapshot: line.name,
+        quantity: line.quantity,
+        unitPrice: line.unitPrice,
+        discountAmount: line.discountAmount,
+        lineTotal: Math.max(0, lineTotal),
+      });
+    }
+
+    const totalAmount = tx.total > 0 ? tx.total : Math.max(0, subtotalAmount - discountAmount);
+    return { paymentMethod, subtotalAmount, discountAmount, totalAmount, orderItemsData };
   }
 
   async importTransactions(
@@ -585,9 +925,12 @@ export class PosSyncService {
     userId?: string,
     columnMapping?: Record<string, string>,
     shouldSaveMapping = false,
+    duplicateStrategy: TransactionDuplicateStrategy = 'skip',
   ): Promise<{
     importedCount: number;
+    updatedCount: number;
     skippedCount: number;
+    dateRange: { from: string | null; to: string | null };
     errors: RowError[];
     aiSync?: RecommendationSyncResultDto;
   }> {
@@ -610,20 +953,14 @@ export class PosSyncService {
     }
 
     const refs = pullResult.items.map((t) => t.externalRef);
-    const [existingItems, existingOrderRows] = await Promise.all([
+    const [existingItems, existingOrderByRef] = await Promise.all([
       this.prisma.menuItem.findMany({
         where: { outletId },
         select: { id: true, name: true, sku: true, olseraProductId: true, price: true, isArchived: true },
       }),
-      refs.length > 0
-        ? this.prisma.order.findMany({
-            where: { outletId, externalRef: { in: refs } },
-            select: { externalRef: true },
-          })
-        : Promise.resolve([]),
+      this.findExistingOrdersByRef(outletId, refs),
     ]);
 
-    const existingRefs = new Set(existingOrderRows.map((o) => o.externalRef).filter(Boolean));
     const itemIndex = indexMenuItems(existingItems);
 
     let defaultCategory = await this.prisma.category.findFirst({
@@ -637,12 +974,39 @@ export class PosSyncService {
     }
 
     let importedCount = 0;
+    let updatedCount = 0;
     let skippedCount = 0;
     const dailySeqMap = new Map<string, number>();
 
     for (const tx of pullResult.items) {
-      if (existingRefs.has(tx.externalRef)) {
-        skippedCount++;
+      const existingOrder = existingOrderByRef.get(tx.externalRef);
+      if (existingOrder) {
+        if (
+          duplicateStrategy !== 'update' ||
+          !existingOrder.id ||
+          (existingOrder.source && existingOrder.source !== OrderSource.OLSERA_IMPORT)
+        ) {
+          skippedCount++;
+          continue;
+        }
+
+        const built = await this.buildImportedOrderPayload(outletId, tx, itemIndex, defaultCategory.id);
+        await this.prisma.$transaction(async (txClient) => {
+          await txClient.orderItem.deleteMany({ where: { orderId: existingOrder.id } });
+          await txClient.order.update({
+            where: { id: existingOrder.id },
+            data: {
+              paymentMethod: built.paymentMethod,
+              subtotalAmount: built.subtotalAmount,
+              discountAmount: built.discountAmount,
+              totalAmount: built.totalAmount,
+              paidAt: tx.occurredAt,
+              createdAt: tx.occurredAt,
+              items: { create: built.orderItemsData },
+            },
+          });
+        });
+        updatedCount++;
         continue;
       }
 
@@ -662,65 +1026,9 @@ export class PosSyncService {
       dailySeqMap.set(prefix, currentSeq);
 
       const orderCode = `${prefix}${String(currentSeq).padStart(4, '0')}`;
-      const pmLower = (tx.paymentMethod ?? '').toLowerCase();
-      const paymentMethod = pmLower.includes('qris') ? PaymentMethod.QRIS : PaymentMethod.CASHIER;
+      const built = await this.buildImportedOrderPayload(outletId, tx, itemIndex, defaultCategory.id);
 
-      const orderItemsData: Array<{
-        menuItemId: string;
-        itemNameSnapshot: string;
-        quantity: number;
-        unitPrice: number;
-        discountAmount: number;
-        lineTotal: number;
-      }> = [];
-
-      let subtotalAmount = 0;
-      let discountAmount = 0;
-
-      for (const line of tx.lines) {
-        let menuItem = findMatchingMenuItem(itemIndex, {
-          externalId: line.externalProductId,
-          sku: line.sku,
-          name: line.name,
-        });
-
-        if (!menuItem) {
-          // Item tak dikenal dari riwayat transaksi dibuat terarsip & nonaktif agar tidak muncul/dipesan pelanggan (#137).
-          menuItem = await this.prisma.menuItem.create({
-            data: {
-              outletId,
-              categoryId: defaultCategory.id,
-              name: line.name,
-              sku: line.sku,
-              olseraProductId: line.externalProductId,
-              price: line.unitPrice,
-              isAvailable: false,
-              isArchived: true,
-            },
-            select: { id: true, name: true, sku: true, olseraProductId: true, price: true, isArchived: true },
-          });
-          itemIndex.byName.set(menuItem.name.trim().toLowerCase(), menuItem);
-          if (menuItem.sku) itemIndex.bySku.set(menuItem.sku, menuItem);
-          if (menuItem.olseraProductId) itemIndex.byOlsera.set(menuItem.olseraProductId, menuItem);
-        }
-
-        const lineTotal = line.unitPrice * line.quantity - line.discountAmount;
-        subtotalAmount += line.unitPrice * line.quantity;
-        discountAmount += line.discountAmount;
-
-        orderItemsData.push({
-          menuItemId: menuItem.id,
-          itemNameSnapshot: line.name,
-          quantity: line.quantity,
-          unitPrice: line.unitPrice,
-          discountAmount: line.discountAmount,
-          lineTotal: Math.max(0, lineTotal),
-        });
-      }
-
-      const totalAmount = tx.total > 0 ? tx.total : Math.max(0, subtotalAmount - discountAmount);
-
-      await this.prisma.order.create({
+      const created = await this.prisma.order.create({
         data: {
           outletId,
           orderCode,
@@ -729,19 +1037,33 @@ export class PosSyncService {
           customerName: 'Pelanggan Olsera',
           status: OrderStatus.COMPLETED,
           paymentStatus: PaymentStatus.PAID,
-          paymentMethod,
-          subtotalAmount,
-          discountAmount,
-          totalAmount,
+          paymentMethod: built.paymentMethod,
+          subtotalAmount: built.subtotalAmount,
+          discountAmount: built.discountAmount,
+          totalAmount: built.totalAmount,
           paidAt: tx.occurredAt,
           createdAt: tx.occurredAt,
-          items: { create: orderItemsData },
+          items: { create: built.orderItemsData },
         },
       });
 
-      existingRefs.add(tx.externalRef);
+      existingOrderByRef.set(tx.externalRef, {
+        id: created?.id,
+        externalRef: tx.externalRef,
+        source: OrderSource.OLSERA_IMPORT,
+      });
       importedCount++;
     }
+
+    const dateRange = computeWibDateRange(pullResult.items.map((t) => t.occurredAt));
+    const logPayload: TransactionLogPayload = {
+      dateRange,
+      importedCount,
+      updatedCount,
+      skippedCount,
+      duplicateStrategy,
+      ...(pullResult.fileFormat ? { fileFormat: pullResult.fileFormat } : {}),
+    };
 
     await this.prisma.posSyncLog.create({
       data: {
@@ -750,16 +1072,17 @@ export class PosSyncService {
         direction: SyncDirection.PULL,
         entity: SyncEntity.TRANSACTION,
         status: pullResult.errors.length > 0 ? SyncStatus.PARTIAL : SyncStatus.SUCCESS,
-        successCount: importedCount,
+        successCount: importedCount + updatedCount,
         failedCount: pullResult.errors.length,
-        fileName: fileName ?? 'olsera_transactions.csv',
+        fileName: fileName ?? 'olsera_transactions.xlsx',
         triggeredByUserId: userId,
         errors: pullResult.errors.length > 0 ? JSON.parse(JSON.stringify(pullResult.errors)) : undefined,
+        previewPayload: JSON.parse(JSON.stringify(logPayload)),
       },
     });
 
     let aiSync: RecommendationSyncResultDto | undefined;
-    if (importedCount > 0) {
+    if (importedCount > 0 || updatedCount > 0) {
       await this.publicMenu.invalidate(outletId);
       if (this.recommendations) {
         aiSync = await this.recommendations.syncData(outletId).catch(() => undefined);
@@ -768,7 +1091,9 @@ export class PosSyncService {
 
     return {
       importedCount,
+      updatedCount,
       skippedCount,
+      dateRange,
       errors: pullResult.errors,
       ...(aiSync ? { aiSync } : {}),
     };

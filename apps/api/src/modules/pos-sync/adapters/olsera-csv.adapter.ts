@@ -1,4 +1,3 @@
-import { parse } from 'csv-parse/sync';
 import { stringify } from 'csv-stringify/sync';
 import { POS_EXPORT_COLUMNS } from 'shared';
 import { formatWibDateTime, wibDate } from '../../../common/wib.js';
@@ -12,6 +11,9 @@ import type {
   PushResult,
   RowError,
 } from './pos-sync.adapter.js';
+import { detectCsvDelimiter, parseSpreadsheetFile } from './spreadsheet-parser.js';
+
+export { detectCsvDelimiter };
 
 export const DEFAULT_PRODUCT_MAPPING: Record<string, string> = {
   'kode produk': 'externalId',
@@ -20,14 +22,17 @@ export const DEFAULT_PRODUCT_MAPPING: Record<string, string> = {
   id: 'externalId',
   sku: 'sku',
   'kode sku': 'sku',
+  'item sku': 'sku',
   'nama produk': 'name',
   nama: 'name',
   'product name': 'name',
   product: 'name',
+  'item name': 'name',
   kategori: 'categoryName',
   category: 'categoryName',
   group: 'categoryName',
   grup: 'categoryName',
+  'item group': 'categoryName',
   'harga jual': 'price',
   harga: 'price',
   price: 'price',
@@ -60,6 +65,8 @@ export const DEFAULT_TRANSACTION_MAPPING: Record<string, string> = {
   'no. transaksi': 'externalRef',
   'no transaksi': 'externalRef',
   'nomor transaksi': 'externalRef',
+  'no. order': 'externalRef',
+  'no order': 'externalRef',
   order_no: 'externalRef',
   'order no': 'externalRef',
   order_id: 'externalRef',
@@ -67,49 +74,88 @@ export const DEFAULT_TRANSACTION_MAPPING: Record<string, string> = {
   invoice: 'externalRef',
   no_invoice: 'externalRef',
   'no invoice': 'externalRef',
+  // Waktu & tanggal (order time di Olsera berisi tanggal+jam lengkap; order date sering 00:00:00)
+  'order time': 'occurredTime',
+  order_time: 'occurredTime',
+  'posting time': 'postingTime',
+  'order date': 'occurredDate',
+  order_date: 'occurredDate',
   tanggal: 'occurredAt',
+  'tgl. transaksi': 'occurredAt',
+  'tgl transaksi': 'occurredAt',
+  'tanggal transaksi': 'occurredAt',
   waktu: 'occurredAt',
   date: 'occurredAt',
   time: 'occurredAt',
   created_at: 'occurredAt',
+  // Item & kategori
   item: 'name',
+  'item name': 'name',
+  item_name: 'name',
   nama_produk: 'name',
   'nama produk': 'name',
+  'nama item': 'name',
+  'nama barang': 'name',
   product: 'name',
   'product name': 'name',
   menu: 'name',
   sku: 'sku',
   'kode sku': 'sku',
+  'item sku': 'sku',
+  item_sku: 'sku',
   id_produk: 'externalProductId',
   'id produk': 'externalProductId',
   'kode produk': 'externalProductId',
   'product id': 'externalProductId',
   external_id: 'externalProductId',
+  // Kuantitas & harga
   qty: 'quantity',
+  qty_with_converter: 'quantity',
   jumlah: 'quantity',
   'sold qty': 'quantity',
   sold_qty: 'quantity',
   quantity: 'quantity',
   harga: 'unitPrice',
+  'harga satuan': 'unitPrice',
   unit_price: 'unitPrice',
   'unit price': 'unitPrice',
   'harga jual': 'unitPrice',
   price: 'unitPrice',
+  basic_price: 'basicPrice',
+  'add-on price': 'addonPrice',
   diskon: 'discountAmount',
   discount: 'discountAmount',
+  'discount amount': 'discountAmount',
+  'diskon item': 'discountAmount',
+  prorate_discount_billing: 'prorateDiscount',
   potongan: 'discountAmount',
   total: 'total',
+  amount: 'total',
   subtotal: 'total',
   line_total: 'total',
   'subtotal sales amount': 'total',
   'total sales amount': 'total',
+  // Pembayaran & status
   metode_bayar: 'paymentMethod',
+  'metode bayar': 'paymentMethod',
   'metode pembayaran': 'paymentMethod',
   metode_pembayaran: 'paymentMethod',
   payment_method: 'paymentMethod',
   'payment method': 'paymentMethod',
+  'payment type': 'paymentMethod',
+  payment_type: 'paymentMethod',
+  pembayaran: 'paymentMethod',
   'cara bayar': 'paymentMethod',
+  paid: 'paidFlag',
+  'order status': 'orderStatus',
+  order_status: 'orderStatus',
+  status: 'orderStatus',
+  'return date': 'returnDate',
+  return_date: 'returnDate',
 };
+
+const KNOWN_PRODUCT_HEADERS = new Set(Object.keys(DEFAULT_PRODUCT_MAPPING));
+const KNOWN_TRANSACTION_HEADERS = new Set(Object.keys(DEFAULT_TRANSACTION_MAPPING));
 
 export const SALES_REPORT_WARNING =
   'File terdeteksi sebagai laporan penjualan Olsera (bukan ekspor master produk). ' +
@@ -129,33 +175,12 @@ const INACTIVE_STATUS_VALUES = new Set([
 ]);
 
 const ACTIVE_STATUS_VALUES = new Set(['aktif', 'active', 'true', '1', 'tersedia', 'yes', 'on']);
-
 const UNLIMITED_STOCK_VALUES = new Set(['unlimited', 'tak terbatas', 'tidak dilacak', '-']);
-
 const UNIT_PRICE_HEADERS = new Set(['harga jual', 'harga', 'price', 'unit price']);
+const CANCELLED_ORDER_STATUSES = new Set(['x', 'cancelled', 'canceled', 'void', 'batal', 'dibatalkan', 'refund', 'refunded']);
+const SUMMARY_ROW_MARKERS = new Set(['total', 'grand total', 'subtotal', 'jumlah total', 'ringkasan']);
 
-/** Deteksi delimiter CSV otomatis (`,`, `;` untuk Excel Indonesia, atau `\t` untuk TSV). */
-export function detectCsvDelimiter(file: Buffer): ',' | ';' | '\t' {
-  const sample = file.subarray(0, 4096).toString('utf-8').replace(/^\uFEFF/, '');
-  const firstLine = sample.split(/\r?\n/).find((line) => line.trim().length > 0) ?? '';
-  let inQuotes = false;
-  let commas = 0;
-  let semis = 0;
-  let tabs = 0;
-  for (const ch of firstLine) {
-    if (ch === '"') inQuotes = !inQuotes;
-    else if (!inQuotes) {
-      if (ch === ',') commas++;
-      else if (ch === ';') semis++;
-      else if (ch === '\t') tabs++;
-    }
-  }
-  if (semis > commas && semis >= tabs) return ';';
-  if (tabs > commas && tabs > semis) return '\t';
-  return ',';
-}
-
-/** Deteksi apakah header CSV berasal dari laporan penjualan Olsera per SKU. */
+/** Deteksi apakah header berasal dari laporan penjualan Olsera per SKU. */
 export function isOlseraSalesReport(headers: string[]): boolean {
   const normalized = new Set(headers.map((h) => h.trim().toLowerCase().replace(/_/g, ' ')));
   const hasSalesCols = normalized.has('subtotal sales amount') && normalized.has('sold qty');
@@ -186,7 +211,7 @@ export function parseRupiah(value: unknown): number | null {
   return Number.isFinite(num) && num >= 0 ? Math.round(num) : null;
 }
 
-/** Timestamp tanpa offset pada CSV Olsera/Matwona dianggap waktu lokal WIB (UTC+7). */
+/** Timestamp tanpa offset pada CSV/Excel Olsera/Matwona dianggap waktu lokal WIB (UTC+7). */
 export function parseCsvDate(value: string): Date {
   const trimmed = value.trim();
   // YYYY-MM-DD HH:mm[:ss]
@@ -208,6 +233,42 @@ export function parseCsvDate(value: string): Date {
     return new Date(`${yyyy}-${mm}-${dd}T${time}+07:00`);
   }
   return new Date(trimmed);
+}
+
+/** Gabungkan order time / order date / posting time Olsera agar jam transaksi (WIB) akurat. */
+function resolveTransactionTimestamp(mapped: Record<string, string>): { raw: string; date: Date } | null {
+  const timeVal = mapped.occurredTime?.trim();
+  const dateVal = mapped.occurredDate?.trim();
+  const genericVal = mapped.occurredAt?.trim();
+  const postingVal = mapped.postingTime?.trim();
+
+  // Bila order time berisi tanggal+jam penuh (mis. "2026-11-06 16:10:56"), prioritaskan!
+  if (timeVal && /\d{4}[-/]\d{2}[-/]\d{2}|\d{1,2}[-/]\d{1,2}[-/]\d{4}/.test(timeVal)) {
+    return { raw: timeVal, date: parseCsvDate(timeVal) };
+  }
+  // Bila order time hanya berisi jam ("16:10:56") dan order date ada tanggalnya, gabungkan.
+  if (timeVal && /^\d{1,2}:\d{2}(?::\d{2})?$/.test(timeVal) && dateVal) {
+    const dateOnly = dateVal.split(/[ T]/)[0]!;
+    const combined = `${dateOnly} ${timeVal}`;
+    return { raw: combined, date: parseCsvDate(combined) };
+  }
+  if (genericVal) {
+    return { raw: genericVal, date: parseCsvDate(genericVal) };
+  }
+  if (postingVal) {
+    return { raw: postingVal, date: parseCsvDate(postingVal) };
+  }
+  if (dateVal) {
+    return { raw: dateVal, date: parseCsvDate(dateVal) };
+  }
+  return null;
+}
+
+function isSummaryRow(record: Record<string, string>): boolean {
+  const firstNonEmpty = Object.values(record)
+    .map((v) => v.trim().toLowerCase())
+    .find(Boolean);
+  return Boolean(firstNonEmpty && SUMMARY_ROW_MARKERS.has(firstNonEmpty));
 }
 
 function salesReportUnitPrice(record: Record<string, string>): { price: number } | { reason: string } {
@@ -301,23 +362,23 @@ export function buildTransactionTemplateCsv(): Buffer {
         no_transaksi: 'OLS-20261201-0001',
         tanggal: '2026-12-01 12:15:00',
         sku: 'TN-SMT-R',
-        nama_produk: 'Tuna Sambal Matah (Reguler)',
+        nama_produk: 'Matwona Sambal Matah Reguler',
         qty: 2,
         harga: 19000,
         diskon: 0,
         total: 38000,
-        metode_bayar: 'Tunai',
+        metode_bayar: 'CASH',
       },
       {
         no_transaksi: 'OLS-20261201-0001',
         tanggal: '2026-12-01 12:15:00',
         sku: 'MN-ETM',
-        nama_produk: 'Es Teh Manis',
+        nama_produk: 'Sweet Iced Tea',
         qty: 2,
-        harga: 5000,
+        harga: 8000,
         diskon: 0,
-        total: 10000,
-        metode_bayar: 'Tunai',
+        total: 16000,
+        metode_bayar: 'CASH',
       },
     ],
     {
@@ -329,7 +390,7 @@ export function buildTransactionTemplateCsv(): Buffer {
 }
 
 /**
- * Adapter sinkronisasi POS berbasis upload/unduh file CSV Olsera (ADR 0002, FR-013, FR-014, S3-26).
+ * Adapter sinkronisasi POS berbasis upload/unduh file Excel (.xlsx) & CSV Olsera (ADR 0002, FR-013, FR-014, S3-26).
  * Jalur sinkronisasi utama Matwona (tanpa ketergantungan Olsera Open API).
  */
 export class OlseraCsvAdapter implements PosSyncAdapter {
@@ -337,27 +398,19 @@ export class OlseraCsvAdapter implements PosSyncAdapter {
 
   async pullProducts(input: PullInput): Promise<PullResult<ExternalProduct>> {
     if (!input.file || input.file.length === 0) {
-      return { items: [], errors: [{ row: 0, reason: 'File CSV kosong atau tidak ada' }], warnings: [] };
+      return { items: [], errors: [{ row: 0, reason: 'File kosong atau tidak ada' }], warnings: [] };
     }
 
-    const delimiter = detectCsvDelimiter(input.file);
-    let records: Array<Record<string, string>>;
+    let parsed;
     try {
-      records = parse(input.file, {
-        columns: true,
-        delimiter,
-        skip_empty_lines: true,
-        trim: true,
-        bom: true,
-        relax_column_count: true,
-      });
+      parsed = await parseSpreadsheetFile(input.file, KNOWN_PRODUCT_HEADERS);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
-      return { items: [], errors: [{ row: 0, reason: `Format CSV tidak valid: ${msg}` }], warnings: [] };
+      return { items: [], errors: [{ row: 0, reason: `Format file tidak valid: ${msg}` }], warnings: [] };
     }
 
-    if (records.length === 0) {
-      return { items: [], errors: [{ row: 0, reason: 'File CSV tidak memiliki baris data produk' }], warnings: [] };
+    if (parsed.rows.length === 0) {
+      return { items: [], errors: [{ row: 0, reason: 'File tidak memiliki baris data produk' }], warnings: [] };
     }
 
     const mapping = input.columnMapping ?? DEFAULT_PRODUCT_MAPPING;
@@ -366,13 +419,15 @@ export class OlseraCsvAdapter implements PosSyncAdapter {
       normalizedMap.set(k.trim().toLowerCase(), v);
     }
 
-    const headers = Object.keys(records[0] ?? {});
-    const salesReport = isOlseraSalesReport(headers);
+    const salesReport = isOlseraSalesReport(parsed.headers);
     const warnings: string[] = [];
+    if (parsed.format === 'xlsx') {
+      warnings.push('File Excel (.xlsx) terdeteksi dan dibaca langsung tanpa konversi manual.');
+    }
     if (salesReport) {
       warnings.push(SALES_REPORT_WARNING);
     }
-    if (delimiter === ';') {
+    if (parsed.delimiter === ';') {
       warnings.push('Delimiter titik koma (;) terdeteksi otomatis (format Excel Indonesia).');
     }
 
@@ -381,8 +436,8 @@ export class OlseraCsvAdapter implements PosSyncAdapter {
     const seenSkus = new Set<string>();
     const unknownStatuses = new Set<string>();
 
-    for (const [idx, record] of records.entries()) {
-      const rowNum = idx + 2; // baris 1 header
+    for (const { rowNum, record } of parsed.rows) {
+      if (isSummaryRow(record)) continue;
       const mapped: Record<string, string> = {};
 
       for (const [header, val] of Object.entries(record)) {
@@ -425,8 +480,6 @@ export class OlseraCsvAdapter implements PosSyncAdapter {
 
       const externalId = (mapped.externalId ?? '').trim() || sku || name;
 
-      // QA #59: sel stok kosong pada ekspor produk dipertahankan (`undefined`), bukan menimpa jadi tak terbatas.
-      // Tulis `unlimited` / `tak terbatas` / `-` jika memang ingin mematikan pelacakan stok.
       let stock: number | null | undefined;
       if (!salesReport && mapped.stock !== undefined) {
         const rawStock = String(mapped.stock).trim();
@@ -444,7 +497,6 @@ export class OlseraCsvAdapter implements PosSyncAdapter {
         }
       }
 
-      // QA #59: kenali status nonaktif Indonesia/Inggris (termasuk "habis", "tidak aktif", "sold out").
       let isActive: boolean | undefined;
       if (!salesReport && mapped.isActive !== undefined) {
         const actStr = String(mapped.isActive).trim().toLowerCase();
@@ -486,25 +538,17 @@ export class OlseraCsvAdapter implements PosSyncAdapter {
     return { items, errors, warnings };
   }
 
-  async pullTransactions(input: PullInput): Promise<PullResult<ExternalTransaction>> {
+  async pullTransactions(input: PullInput): Promise<PullResult<ExternalTransaction> & { skippedVoidRows?: number; fileFormat?: 'xlsx' | 'csv' }> {
     if (!input.file || input.file.length === 0) {
-      return { items: [], errors: [{ row: 0, reason: 'File CSV kosong atau tidak ada' }], warnings: [] };
+      return { items: [], errors: [{ row: 0, reason: 'File kosong atau tidak ada' }], warnings: [] };
     }
 
-    const delimiter = detectCsvDelimiter(input.file);
-    let records: Array<Record<string, string>>;
+    let parsed;
     try {
-      records = parse(input.file, {
-        columns: true,
-        delimiter,
-        skip_empty_lines: true,
-        trim: true,
-        bom: true,
-        relax_column_count: true,
-      });
+      parsed = await parseSpreadsheetFile(input.file, KNOWN_TRANSACTION_HEADERS);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
-      return { items: [], errors: [{ row: 0, reason: `Format CSV tidak valid: ${msg}` }], warnings: [] };
+      return { items: [], errors: [{ row: 0, reason: `Format file tidak valid: ${msg}` }], warnings: [] };
     }
 
     const normalizedMap = new Map<string, string>();
@@ -520,27 +564,51 @@ export class OlseraCsvAdapter implements PosSyncAdapter {
     const txMap = new Map<string, ExternalTransaction>();
     const errors: RowError[] = [];
     const warnings: string[] = [];
-    if (delimiter === ';') {
+    let skippedVoidRows = 0;
+
+    if (parsed.format === 'xlsx') {
+      warnings.push('File Excel (.xlsx) ekspor Olsera terdeteksi dan dibaca langsung.');
+    }
+    if (parsed.delimiter === ';') {
       warnings.push('Delimiter titik koma (;) terdeteksi otomatis.');
     }
 
-    for (const [idx, record] of records.entries()) {
-      const rowNum = idx + 2;
+    let lastRef = '';
+    for (const { rowNum, record } of parsed.rows) {
+      if (isSummaryRow(record)) continue;
+
       const mapped: Record<string, string> = {};
       for (const [header, val] of Object.entries(record)) {
         const targetField = normalizedMap.get(header.trim().toLowerCase());
-        if (targetField && mapped[targetField] === undefined) {
+        if (targetField && (mapped[targetField] === undefined || mapped[targetField] === '')) {
           mapped[targetField] = val;
         }
       }
 
-      const ref = (mapped.externalRef ?? '').trim();
+      // Lewati baris batal, belum bayar, atau retur agar omzet & AI tetap akurat.
+      const orderStatus = (mapped.orderStatus ?? '').trim().toLowerCase();
+      const paidFlag = (mapped.paidFlag ?? '').trim().toLowerCase();
+      const returnDate = (mapped.returnDate ?? '').trim();
+      if (
+        (orderStatus && CANCELLED_ORDER_STATUSES.has(orderStatus)) ||
+        paidFlag === '0' ||
+        paidFlag === 'false' ||
+        returnDate !== ''
+      ) {
+        skippedVoidRows++;
+        continue;
+      }
+
+      const rawRef = (mapped.externalRef ?? '').trim();
+      const name = (mapped.name ?? '').trim();
+      // Carry-forward nomor transaksi untuk file Excel yang mengosongkan kolom nomor pada item lanjutan di struk yang sama.
+      const ref = rawRef || (name && lastRef ? lastRef : '');
       if (!ref) {
         errors.push({ row: rowNum, reason: 'Nomor transaksi/kode pesanan kosong' });
         continue;
       }
+      lastRef = ref;
 
-      const name = (mapped.name ?? '').trim();
       if (!name) {
         errors.push({ row: rowNum, reason: 'Nama item/produk kosong' });
         continue;
@@ -554,13 +622,16 @@ export class OlseraCsvAdapter implements PosSyncAdapter {
       }
       const qty = Math.max(1, Math.round(qtyNum));
 
-      const parsedPrice = parseRupiah(mapped.unitPrice);
-      const discount = parseRupiah(mapped.discountAmount) ?? 0;
+      const parsedPrice = parseRupiah(mapped.unitPrice) ?? parseRupiah(mapped.basicPrice);
+      const addonPrice = parseRupiah(mapped.addonPrice) ?? 0;
+      const itemDiscount = parseRupiah(mapped.discountAmount) ?? 0;
+      const prorateDiscount = parseRupiah(mapped.prorateDiscount) ?? 0;
+      const discount = itemDiscount + prorateDiscount;
       const parsedTotal = parseRupiah(mapped.total);
 
       const price =
         parsedPrice !== null
-          ? parsedPrice
+          ? parsedPrice + addonPrice
           : parsedTotal !== null
             ? Math.max(0, Math.round((parsedTotal + discount) / qty))
             : 0;
@@ -568,15 +639,14 @@ export class OlseraCsvAdapter implements PosSyncAdapter {
 
       let tx = txMap.get(ref);
       if (!tx) {
-        const dateStr = mapped.occurredAt?.trim();
-        const occurredAt = dateStr ? parseCsvDate(dateStr) : new Date();
-        if (dateStr && Number.isNaN(occurredAt.getTime())) {
-          errors.push({ row: rowNum, reason: `Format tanggal tidak valid: "${dateStr}"` });
+        const tsInfo = resolveTransactionTimestamp(mapped);
+        if (tsInfo && Number.isNaN(tsInfo.date.getTime())) {
+          errors.push({ row: rowNum, reason: `Format tanggal tidak valid: "${tsInfo.raw}"` });
           continue;
         }
         tx = {
           externalRef: ref,
-          occurredAt: Number.isNaN(occurredAt.getTime()) ? new Date() : occurredAt,
+          occurredAt: tsInfo ? tsInfo.date : new Date(),
           paymentMethod: mapped.paymentMethod?.trim() || undefined,
           total: 0,
           lines: [],
@@ -595,7 +665,17 @@ export class OlseraCsvAdapter implements PosSyncAdapter {
       tx.total += lineTotal;
     }
 
-    return { items: Array.from(txMap.values()), errors, warnings };
+    if (skippedVoidRows > 0) {
+      warnings.push(`${skippedVoidRows} baris batal/retur/belum dibayar dilewati otomatis.`);
+    }
+
+    return {
+      items: Array.from(txMap.values()),
+      errors,
+      warnings,
+      skippedVoidRows,
+      fileFormat: parsed.format,
+    };
   }
 
   async pushTransactions(orders: PaidOrderForPos[]): Promise<PushResult> {

@@ -29,7 +29,10 @@ import {
   type OlseraTestTokenInput,
   type OlseraTestTokenResult,
   type PosTemplateQuery,
+  type RecommendationSyncResultDto,
   type SavePosMappingInput,
+  type TransactionCoverageDto,
+  type TransactionDuplicateStrategy,
   type TransactionPreviewDto,
 } from 'shared';
 import { AppException } from '../../common/app.exception.js';
@@ -40,8 +43,8 @@ import { MappingEntity } from '../../generated/prisma/client.js';
 import { OlseraTestService } from './olsera-test.service.js';
 import { PosSyncService, type PreviewResult } from './pos-sync.service.js';
 
-/** Batas ukuran unggahan CSV sinkronisasi: 10 MB. */
-const MAX_SYNC_FILE_BYTES = 10 * 1024 * 1024;
+/** Batas ukuran unggahan Excel (.xlsx) / CSV sinkronisasi: 15 MB. */
+const MAX_SYNC_FILE_BYTES = 15 * 1024 * 1024;
 
 interface UploadedFileShape {
   buffer: Buffer;
@@ -140,7 +143,7 @@ export class PosSyncController {
   ): Promise<ApiSuccess<PreviewResult>> {
     const buffer = file?.buffer;
     if (!buffer || buffer.length === 0) {
-      throw new AppException(ErrorCode.VALIDATION_ERROR, 'File CSV produk wajib diunggah.');
+      throw new AppException(ErrorCode.VALIDATION_ERROR, 'File Excel (.xlsx) atau CSV produk wajib diunggah.');
     }
 
     const mapping = parseOptionalMapping(columnMappingJson);
@@ -190,6 +193,12 @@ export class PosSyncController {
     return { success: true, data: logs };
   }
 
+  @Get('transactions/coverage')
+  async getTransactionCoverage(@CurrentUser() user: AuthUser): Promise<ApiSuccess<TransactionCoverageDto>> {
+    const coverage = await this.posSync.getTransactionCoverage(user.outletId);
+    return { success: true, data: coverage };
+  }
+
   @Post('transactions/preview')
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_SYNC_FILE_BYTES } }))
   async previewTransactions(
@@ -198,7 +207,7 @@ export class PosSyncController {
     @Body('columnMapping') columnMappingJson?: string,
   ): Promise<ApiSuccess<TransactionPreviewDto>> {
     if (!file?.buffer || file.buffer.length === 0) {
-      throw new AppException(ErrorCode.VALIDATION_ERROR, 'File CSV transaksi wajib diunggah.');
+      throw new AppException(ErrorCode.VALIDATION_ERROR, 'File Excel (.xlsx) atau CSV transaksi wajib diunggah.');
     }
 
     const mapping = parseOptionalMapping(columnMappingJson);
@@ -213,19 +222,25 @@ export class PosSyncController {
     @UploadedFile() file?: UploadedFileShape,
     @Body('columnMapping') columnMappingJson?: string,
     @Body('saveMapping') saveMappingFlag?: string,
+    @Body('duplicateStrategy') duplicateStrategyRaw?: string,
   ): Promise<
     ApiSuccess<{
       importedCount: number;
+      updatedCount: number;
       skippedCount: number;
+      dateRange: { from: string | null; to: string | null };
       errors: unknown[];
+      aiSync?: RecommendationSyncResultDto;
     }>
   > {
     if (!file?.buffer || file.buffer.length === 0) {
-      throw new AppException(ErrorCode.VALIDATION_ERROR, 'File CSV transaksi wajib diunggah.');
+      throw new AppException(ErrorCode.VALIDATION_ERROR, 'File Excel (.xlsx) atau CSV transaksi wajib diunggah.');
     }
 
     const mapping = parseOptionalMapping(columnMappingJson);
     const shouldSave = saveMappingFlag === 'true' || saveMappingFlag === '1';
+    const duplicateStrategy: TransactionDuplicateStrategy =
+      duplicateStrategyRaw === 'update' ? 'update' : 'skip';
 
     const result = await this.posSync.importTransactions(
       user.outletId,
@@ -234,6 +249,7 @@ export class PosSyncController {
       user.id,
       mapping,
       shouldSave,
+      duplicateStrategy,
     );
 
     return { success: true, data: result };

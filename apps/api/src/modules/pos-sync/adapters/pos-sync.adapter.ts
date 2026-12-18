@@ -49,6 +49,8 @@ export interface PullResult<T> {
   items: T[];
   errors: RowError[];
   warnings?: string[];
+  skippedVoidRows?: number;
+  fileFormat?: 'xlsx' | 'csv';
 }
 
 /** Pesanan digital yang sudah lunas, siap dikirim/diekspor ke POS. */

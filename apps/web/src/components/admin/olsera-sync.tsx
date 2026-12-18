@@ -19,7 +19,7 @@ import {
 import { Badge, Button, Card, cx, EmptyState, Input, ProgressSteps, type BadgeTone, type ProgressStepState } from '@/components/ui';
 import { ApiClientError } from '@/lib/api';
 import { todayWib } from '@/lib/cashier-board';
-import { buildMappingRows, mergeMapping, readCsvHeaders, validateMappingRows, type MappingRow } from '@/lib/pos-sync-mapping';
+import { buildMappingRows, mergeMapping, readSpreadsheetHeaders, validateMappingRows, type MappingRow } from '@/lib/pos-sync-mapping';
 import { downloadStaffFile } from '@/lib/staff-download';
 import { TemplateButton, TransactionImportPanel } from './olsera-transaction-import';
 import { usePosSyncMutations, useProductMapping, useRefreshSyncHistory, useSyncHistory } from './use-pos-sync';
@@ -46,8 +46,10 @@ export function OlseraSyncView() {
     <div className="flex flex-col gap-6">
       {/* Judul halaman sudah ditampilkan AdminShell. */}
       <div className="flex flex-col items-start gap-2">
-        <Badge tone="success">Mode: Impor CSV</Badge>
-        <p className="text-xs font-semibold text-muted">Sinkronisasi memakai file CSV dari backoffice Olsera.</p>
+        <Badge tone="success">Mode: Impor Excel (.xlsx) &amp; CSV</Badge>
+        <p className="text-xs font-semibold text-muted">
+          Sinkronisasi langsung memakai file Excel (.xlsx) atau CSV ekspor dari backoffice Olsera.
+        </p>
       </div>
 
       <Card padding="none" className="overflow-hidden">
@@ -136,11 +138,19 @@ function ImportPanel() {
     setResult(null);
     setError(null);
     setNotice(null);
-    const headers = readCsvHeaders(await picked.text());
+    let headers: string[] = [];
+    try {
+      headers = await readSpreadsheetHeaders(picked);
+    } catch {
+      setFile(null);
+      setRows([]);
+      setError('File tidak bisa dibaca. Pastikan formatnya .xlsx atau .csv yang valid.');
+      return;
+    }
     if (headers.length === 0) {
       setFile(null);
       setRows([]);
-      setError('File CSV kosong atau tidak punya baris judul kolom.');
+      setError('File CSV/Excel kosong atau tidak punya baris judul kolom.');
       return;
     }
     setFile(picked);
@@ -206,7 +216,7 @@ function ImportPanel() {
           <input
             key={inputKey}
             type="file"
-            accept=".csv,text/csv"
+            accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv"
             className="sr-only"
             disabled={savedMapping.isPending}
             onChange={(e) => {
@@ -217,8 +227,8 @@ function ImportPanel() {
           <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="text-primary" aria-hidden="true">
             <path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM14 3v6h6M12 18v-6M9 15l3-3 3 3" />
           </svg>
-          <span className="text-sm font-extrabold text-primary">Pilih file export produk Olsera (.csv)</span>
-          <span className="text-xs text-muted">Baris pertama harus berisi judul kolom</span>
+          <span className="text-sm font-extrabold text-primary">Pilih file export produk Olsera (.xlsx / .csv)</span>
+          <span className="text-xs text-muted">Baris judul kolom terdeteksi otomatis</span>
         </label>
         {file && (
           <p className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-line bg-surface p-3 text-sm">
@@ -581,8 +591,22 @@ function HistoryPanel() {
                 </td>
                 <td className="p-3 font-bold text-ink">
                   {log.successCount} / {log.failedCount}
+                  {(log.updatedCount ?? 0) > 0 || (log.skippedCount ?? 0) > 0 ? (
+                    <span className="block text-xs font-normal text-muted">
+                      {(log.updatedCount ?? 0) > 0 ? `${log.updatedCount} diperbarui` : ''}
+                      {(log.updatedCount ?? 0) > 0 && (log.skippedCount ?? 0) > 0 ? ' · ' : ''}
+                      {(log.skippedCount ?? 0) > 0 ? `${log.skippedCount} dilewati` : ''}
+                    </span>
+                  ) : null}
                 </td>
-                <td className="min-w-56 p-3 font-mono break-all text-muted">{log.fileName ?? '—'}</td>
+                <td className="min-w-56 p-3 font-mono break-all text-muted">
+                  {log.fileName ?? '—'}
+                  {(log.dateFrom || log.dateTo) && (
+                    <span className="block font-sans text-xs text-muted">
+                      Periode: {log.dateFrom ?? '—'} s/d {log.dateTo ?? '—'}
+                    </span>
+                  )}
+                </td>
                 <td className="p-3 text-ink">{log.userName}</td>
               </tr>
             );
