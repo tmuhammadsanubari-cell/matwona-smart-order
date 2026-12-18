@@ -6,6 +6,7 @@ import type { StaffAttendanceDto, StaffPinOptionDto } from 'shared';
 import { ApiClientError } from '@/lib/api';
 import { shiftYmd, todayWib } from '@/lib/cashier-board';
 import { staffFetch } from '@/lib/staff-api';
+import { staffTag } from '@/lib/staff-label';
 import { Badge, Button, Card, Input } from '@/components/ui';
 
 const formatWibDateTime = (iso: string) =>
@@ -247,7 +248,7 @@ export function StaffAttendanceCard({ staff }: { staff: Array<{ id: string; name
                   <td className="py-2.5 pr-3 font-bold text-ink">
                     {row.userName}{' '}
                     <span className="font-normal text-muted">
-                      ({row.userRole === 'ADMIN' ? 'Admin' : 'Kasir'})
+                      ({staffTag(row.userRole, row.userPositionName)})
                     </span>
                   </td>
                   <td className="py-2.5 pr-3 text-ink">{formatWibDateTime(row.clockInAt)}</td>

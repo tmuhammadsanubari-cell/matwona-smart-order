@@ -18,6 +18,7 @@ import { PaymentsModule } from './modules/payments/payments.module.js';
 import { NotificationsModule } from './modules/notifications/notifications.module.js';
 import { OutletModule } from './modules/outlet/outlet.module.js';
 import { AttendanceModule } from './modules/attendance/attendance.module.js';
+import { PositionsModule } from './modules/positions/positions.module.js';
 
 // Modul fitur ditambahkan sesuai docs/BACKLOG.md:
 // payments (S2-01), promos (S3-08), analytics (S3-05), recommendations (S3-03), users (S2-12)
@@ -43,6 +44,7 @@ import { AttendanceModule } from './modules/attendance/attendance.module.js';
     RecommendationsModule,
     OutletModule,
     AttendanceModule,
+    PositionsModule,
   ],
   controllers: [HealthController],
 })

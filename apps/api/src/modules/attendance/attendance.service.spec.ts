@@ -124,4 +124,74 @@ describe('AttendanceService (Absensi Staf PIN)', () => {
       message: expect.stringMatching(/sudah melakukan absen masuk/),
     });
   });
+
+  describe('Karyawan tanpa login & jabatan (FR-021, S3-32)', () => {
+    const dapurId = '33333333-3333-3333-3333-333333333333';
+
+    it('staff-options memuat karyawan tanpa login beserta jabatannya', async () => {
+      const pinHash = await bcrypt.hash('4321', 4);
+      prisma.user.findMany.mockResolvedValue([
+        { id: userId, name: 'Kasir 1', role: 'CASHIER', position: { name: 'Kasir' }, pinHash },
+        { id: dapurId, name: 'Budi', role: null, position: { name: 'Dapur' }, pinHash },
+      ]);
+      prisma.staffAttendance.findMany.mockResolvedValue([{ userId: dapurId, clockInAt: new Date('2026-12-18T01:00:00Z') }]);
+
+      const options = await service.listStaffOptions(outletId);
+
+      expect(options).toEqual([
+        expect.objectContaining({ id: userId, role: 'CASHIER', positionName: 'Kasir', clockedIn: false }),
+        expect.objectContaining({
+          id: dapurId,
+          role: null,
+          positionName: 'Dapur',
+          hasPin: true,
+          clockedIn: true,
+          lastClockInAt: '2026-12-18T01:00:00.000Z',
+        }),
+      ]);
+    });
+
+    it('karyawan tanpa login (jabatan Dapur) bisa absen masuk dan pulang dengan PIN', async () => {
+      const pinHash = await bcrypt.hash('4321', 4);
+      prisma.user.findFirst.mockResolvedValue({ id: dapurId, name: 'Budi', pinHash });
+      prisma.staffAttendance.create.mockImplementation(async ({ data }: any) => ({
+        id: 'att-2',
+        userId: data.userId,
+        clockInAt: new Date(),
+        clockOutAt: null,
+        note: null,
+        user: { name: 'Budi', role: null, position: { name: 'Dapur' } },
+      }));
+
+      const masuk = await service.clock(outletId, { userId: dapurId, pin: '4321', action: 'IN' });
+
+      expect(masuk).toMatchObject({ userName: 'Budi', userRole: null, userPositionName: 'Dapur', clockOutAt: null });
+      // Query tidak lagi mensyaratkan role, jadi akun tanpa login tidak tersaring.
+      expect(prisma.user.findFirst.mock.calls[0][0].where).toEqual({ id: dapurId, outletId, isActive: true });
+    });
+
+    it('rekap absensi memuat jabatan, bukan hanya role', async () => {
+      prisma.staffAttendance.findMany.mockResolvedValue([
+        {
+          id: 'att-3',
+          userId: dapurId,
+          clockInAt: new Date('2026-12-18T01:00:00Z'),
+          clockOutAt: new Date('2026-12-18T09:00:00Z'),
+          note: 'Shift pagi',
+          user: { name: 'Budi', role: null, position: { name: 'Dapur' } },
+        },
+      ]);
+
+      const [row] = await service.listLogs(outletId, '2026-12-18', '2026-12-18');
+
+      expect(row).toMatchObject({ userName: 'Budi', userRole: null, userPositionName: 'Dapur', note: 'Shift pagi' });
+    });
+
+    it('menolak karyawan tanpa PIN walau tanpa login', async () => {
+      prisma.user.findFirst.mockResolvedValue({ id: dapurId, name: 'Budi', pinHash: null });
+      await expect(service.clock(outletId, { userId: dapurId, pin: '1234', action: 'IN' })).rejects.toMatchObject({
+        code: ErrorCode.VALIDATION_ERROR,
+      });
+    });
+  });
 });

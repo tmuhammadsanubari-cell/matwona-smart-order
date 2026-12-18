@@ -6,6 +6,7 @@ import QRCode from 'qrcode';
 import { DEFAULT_STAFF_PASSWORDS, ErrorCode } from 'shared';
 import type {
   AuthUser,
+  UserRole,
   DisableMfaInput,
   LoginInput,
   LoginMfaInput,
@@ -80,7 +81,13 @@ export const hashToken = (token: string) => createHash('sha256').update(token).d
 export const isPlaceholderEmail = (email: string) =>
   /\.(local|localhost|test|example|invalid)$/i.test(email) || /@example\.(com|org|net)$/i.test(email);
 
-export const toAuthUser = (user: User, enforceSecurity = false): AuthUser => ({
+/** Akun yang bisa login: email, password, dan role terisi. Karyawan tanpa login (FR-021) tidak pernah lolos. */
+export type LoginUser = User & { email: string; passwordHash: string; role: UserRole };
+
+export const isLoginUser = (user: User): user is LoginUser =>
+  user.email !== null && user.passwordHash !== null && user.role !== null;
+
+export const toAuthUser = (user: LoginUser, enforceSecurity = false): AuthUser => ({
   id: user.id,
   outletId: user.outletId,
   name: user.name,
@@ -113,12 +120,15 @@ export class AuthService {
     this.mfaSecret = `${config.accessSecret}:mfa-challenge`;
   }
 
+  /** Akun tanpa login (hak akses dicabut) tidak boleh mendapat sesi. */
   private authUser(user: User): AuthUser {
+    if (!isLoginUser(user)) throw new AppException(ErrorCode.UNAUTHORIZED, SESSION_EXPIRED);
     return toAuthUser(user, this.enforce);
   }
 
   async login({ email, password }: LoginInput, now = new Date()): Promise<LoginOutcome> {
-    const user = await this.prisma.user.findUnique({ where: { email: email.toLowerCase() } });
+    const found = await this.prisma.user.findUnique({ where: { email: email.toLowerCase() } });
+    const user = found && isLoginUser(found) ? found : null;
     if (!user) {
       this.dummyHash ??= bcrypt.hash('matwona-dummy-password', this.config.bcryptCost);
       await bcrypt.compare(password, await this.dummyHash);
@@ -168,7 +178,8 @@ export class AuthService {
     }
     if (payload.purpose !== 'mfa') throw new AppException(ErrorCode.UNAUTHORIZED, MFA_SESSION_EXPIRED);
 
-    const user = await this.prisma.user.findUnique({ where: { id: payload.sub } });
+    const found = await this.prisma.user.findUnique({ where: { id: payload.sub } });
+    const user = found && isLoginUser(found) ? found : null;
     if (!user || !user.totpEnabled || !user.totpSecret) {
       throw new AppException(ErrorCode.UNAUTHORIZED, MFA_SESSION_EXPIRED);
     }
@@ -194,8 +205,9 @@ export class AuthService {
    * Semua sesi lama dicabut, lalu sesi baru diterbitkan untuk perangkat ini.
    */
   async updateCredentials(userId: string, input: UpdateCredentialsInput, now = new Date()): Promise<AuthResult> {
-    const user = await this.prisma.user.findUnique({ where: { id: userId } });
-    if (!user || !user.isActive) throw new AppException(ErrorCode.UNAUTHORIZED, SESSION_EXPIRED);
+    const found = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!found || !found.isActive || !isLoginUser(found)) throw new AppException(ErrorCode.UNAUTHORIZED, SESSION_EXPIRED);
+    const user = found;
     if (user.lockedUntil && user.lockedUntil > now) throw this.lockedError(user.lockedUntil);
 
     if (!(await bcrypt.compare(input.currentPassword, user.passwordHash))) {
@@ -328,6 +340,11 @@ export class AuthService {
       await this.revokeAllForUser(record.userId, now);
       throw new AppException(ErrorCode.UNAUTHORIZED, ACCOUNT_INACTIVE);
     }
+    // Hak akses sudah dicabut (jadi karyawan tanpa login): sesi lama tidak boleh diperpanjang.
+    if (!isLoginUser(record.user)) {
+      await this.revokeAllForUser(record.userId, now);
+      throw new AppException(ErrorCode.UNAUTHORIZED, SESSION_EXPIRED);
+    }
 
     const authUser = this.authUser(record.user);
     const tokens = await this.prisma.$transaction(async (tx) => {
@@ -373,15 +390,15 @@ export class AuthService {
       throw new AppException(ErrorCode.UNAUTHORIZED, SESSION_EXPIRED);
     }
     const user = await this.prisma.user.findUnique({ where: { id: payload.sub } });
-    if (!user || !user.isActive) {
+    if (!user || !user.isActive || !isLoginUser(user)) {
       throw new AppException(ErrorCode.UNAUTHORIZED, SESSION_EXPIRED);
     }
     return this.authUser(user);
   }
 
-  private async requireUser(userId: string): Promise<User> {
+  private async requireUser(userId: string): Promise<LoginUser> {
     const user = await this.prisma.user.findUnique({ where: { id: userId } });
-    if (!user || !user.isActive) throw new AppException(ErrorCode.UNAUTHORIZED, SESSION_EXPIRED);
+    if (!user || !user.isActive || !isLoginUser(user)) throw new AppException(ErrorCode.UNAUTHORIZED, SESSION_EXPIRED);
     return user;
   }
 

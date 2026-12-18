@@ -5,6 +5,7 @@ import { useState } from 'react';
 import type { StaffAttendanceDto, StaffPinOptionDto } from 'shared';
 import { ApiClientError } from '@/lib/api';
 import { staffFetch } from '@/lib/staff-api';
+import { staffTag } from '@/lib/staff-label';
 import { Badge, Button, Input, toast } from '@/components/ui';
 
 export interface AttendancePinModalProps {
@@ -152,7 +153,7 @@ export function AttendancePinModal({ open, onClose }: AttendancePinModalProps) {
               >
                 {staffList.map((s) => (
                   <option key={s.id} value={s.id}>
-                    {s.name} ({s.role === 'ADMIN' ? 'Admin' : 'Kasir'}) {s.clockedIn ? '• Sedang Shift' : ''}
+                    {s.name} ({staffTag(s.role, s.positionName)}) {s.clockedIn ? '• Sedang Shift' : ''}
                   </option>
                 ))}
               </select>

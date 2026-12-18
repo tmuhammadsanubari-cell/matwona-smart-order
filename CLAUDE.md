@@ -50,7 +50,7 @@ Akun seed: `admin@matwona.local` / `Admin123!` (ADMIN), `kasir@matwona.local` / 
 7. **Olsera = sumber kebenaran master data** (nama, harga, stok); Smart Order = sumber kebenaran pesanan digital. Semua akses ke Olsera lewat interface `PosSyncAdapter`. Key Olsera Open API sudah ada, tetapi akses **masih menunggu approval Olsera** (status 28 Nov 2026), jadi adapter aktif tetap `olsera-csv`. Jangan membuat fitur kritis (cetak tiket, sinkron pesanan) yang bergantung pada Olsera API. Jangan menulis kode yang memanggil Olsera di luar folder `adapters/` (konsol uji `pos-sync/olsera-test.service.ts` masih melanggar; dirapikan di S3-24).
 8. **AI service boleh mati.** Jika `reco` timeout (> 300 ms) atau error, API mengembalikan fallback "menu terlaris". (NFR-020)
 9. **Pelanggan tidak login.** Akses pelanggan berbasis `X-Table-Token`. Jangan menambah fitur akun pelanggan (di luar scope).
-10. Tidak ada role Dapur / Kitchen Display di v1 (di luar scope).
+10. Tidak ada akun/hak akses khusus Dapur dan tidak ada Kitchen Display di v1 (di luar scope). Karyawan dapur boleh dicatat sebagai **jabatan** (`positions`) tanpa login (`users.role` NULL) hanya untuk absensi PIN (FR-021, FR-030). Hak akses tetap tiga tingkat: Tanpa login, Kasir (`CASHIER`), Admin (`ADMIN`); jangan membuat role/izin dinamis tanpa keputusan baru.
 
 ## Konvensi Kode
 

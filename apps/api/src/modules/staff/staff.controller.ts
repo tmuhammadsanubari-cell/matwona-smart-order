@@ -1,10 +1,25 @@
 import { Body, Controller, Delete, Get, Inject, Param, Patch, Post } from '@nestjs/common';
-import { createStaffSchema, resetStaffPasswordSchema, setStaffPinSchema } from 'shared';
-import type { ApiSuccess, AuthUser, CreateStaffInput, ResetStaffPasswordInput, SetStaffPinInput } from 'shared';
+import {
+  changeStaffAccessSchema,
+  createStaffSchema,
+  resetStaffPasswordSchema,
+  setStaffPinSchema,
+  setStaffPositionSchema,
+} from 'shared';
+import type {
+  ApiSuccess,
+  AuthUser,
+  ChangeStaffAccessInput,
+  CreateStaffInput,
+  ResetStaffPasswordInput,
+  SetStaffPinInput,
+  SetStaffPositionInput,
+  StaffDto,
+} from 'shared';
 import { Roles } from '../../common/decorators/auth.decorators.js';
 import { CurrentUser } from '../../common/decorators/current-user.decorator.js';
 import { uuidParam, ZodValidationPipe } from '../../common/pipes/zod-validation.pipe.js';
-import { StaffService, type StaffDto } from './staff.service.js';
+import { StaffService } from './staff.service.js';
 
 @Roles('ADMIN')
 @Controller('staff')
@@ -52,6 +67,26 @@ export class StaffController {
     @Body(new ZodValidationPipe(setStaffPinSchema)) body: SetStaffPinInput,
   ): Promise<ApiSuccess<StaffDto>> {
     const updated = await this.staffService.setPin(user.outletId, id, body.pin);
+    return { success: true, data: updated };
+  }
+
+  @Patch(':id/position')
+  async setPosition(
+    @CurrentUser() user: AuthUser,
+    @Param('id', uuidParam()) id: string,
+    @Body(new ZodValidationPipe(setStaffPositionSchema)) body: SetStaffPositionInput,
+  ): Promise<ApiSuccess<StaffDto>> {
+    const updated = await this.staffService.setPosition(user.outletId, id, body.positionId);
+    return { success: true, data: updated };
+  }
+
+  @Patch(':id/access')
+  async changeAccess(
+    @CurrentUser() user: AuthUser,
+    @Param('id', uuidParam()) id: string,
+    @Body(new ZodValidationPipe(changeStaffAccessSchema)) body: ChangeStaffAccessInput,
+  ): Promise<ApiSuccess<StaffDto>> {
+    const updated = await this.staffService.changeAccess(user.outletId, id, body, user.id);
     return { success: true, data: updated };
   }
 

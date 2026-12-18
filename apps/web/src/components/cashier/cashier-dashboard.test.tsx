@@ -428,6 +428,47 @@ describe('Absensi PIN di dashboard kasir', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Absensi (PIN)' }));
     expect(((await screen.findByLabelText('PIN Absensi (4–6 digit)')) as HTMLInputElement).value).toBe('');
   });
+
+  it('karyawan tanpa login tampil dengan jabatannya dan bisa absen masuk dengan PIN (FR-021, FR-030)', async () => {
+    const clock = vi.fn(() => ({
+      id: 'att-1',
+      userId: 'u9',
+      userName: 'Budi Dapur',
+      userRole: null,
+      userPositionName: 'Dapur',
+      clockInAt: '2026-12-18T01:00:00Z',
+      clockOutAt: null,
+      note: null,
+    }));
+    fetchMock.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === '/auth/me') return USER;
+      if (path.startsWith('/orders?')) return orders;
+      if (path === '/attendance/staff-options') {
+        return [
+          { id: 'u1', name: 'Kasir 1', role: 'CASHIER', positionName: null, hasPin: true, clockedIn: false },
+          { id: 'u9', name: 'Budi Dapur', role: null, positionName: 'Dapur', hasPin: true, clockedIn: false },
+        ];
+      }
+      if (path === '/attendance/clock' && init?.method === 'POST') return clock();
+      throw new Error(path);
+    });
+    renderDashboard();
+    fireEvent.click(await screen.findByRole('button', { name: 'Absensi (PIN)' }));
+
+    // Tanpa jabatan → jatuh ke hak akses; tanpa login → memakai jabatan.
+    expect(await screen.findByRole('option', { name: 'Kasir 1 (Kasir)' })).toBeTruthy();
+    expect(screen.getByRole('option', { name: 'Budi Dapur (Dapur)' })).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText('Pilih Nama Staf'), { target: { value: 'u9' } });
+    fireEvent.change(screen.getByLabelText('PIN Absensi (4–6 digit)'), { target: { value: '4321' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Absen Masuk' }));
+
+    await waitFor(() => expect(clock).toHaveBeenCalled());
+    expect(fetchMock).toHaveBeenCalledWith('/attendance/clock', {
+      method: 'POST',
+      body: JSON.stringify({ userId: 'u9', pin: '4321', action: 'IN' }),
+    });
+  });
 });
 
 describe('Cetak tiket station (FR-024)', () => {

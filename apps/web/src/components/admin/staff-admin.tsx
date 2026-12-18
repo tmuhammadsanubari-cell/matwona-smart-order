@@ -3,20 +3,34 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
 import { createStaffSchema, resetStaffPasswordSchema } from 'shared';
-import type { CreateStaffInput } from 'shared';
+import type { CreateStaffInput, StaffAccess } from 'shared';
 import { Badge, BottomSheet, Button, Card, Input } from '@/components/ui';
 import { ApiClientError } from '@/lib/api';
 import { staffFetch } from '@/lib/staff-api';
 import { ConfirmSheet } from './confirm-sheet';
 import { AdminNotice, type Notice } from './admin-notice';
 import { StaffAttendanceCard, StaffPinButton } from './staff-attendance-card';
+import { PositionsCard } from './positions-card';
+import {
+  ACCESS_OPTION_LABEL,
+  ChangeAccessSheet,
+  ChangePositionSheet,
+  DEFAULT_PASSWORD,
+  SELECT,
+  useActivePositions,
+} from './staff-access-sheets';
 
 export interface StaffUser {
   id: string;
   name: string;
-  email: string;
-  role: 'ADMIN' | 'CASHIER';
+  /** NULL = karyawan tanpa login. */
+  email: string | null;
+  role: 'ADMIN' | 'CASHIER' | null;
+  access: StaffAccess;
+  positionId: string | null;
+  positionName: string | null;
   isActive: boolean;
+  hasPin?: boolean;
   mfaEnabled?: boolean;
   mustChangePassword?: boolean;
   lastLoginAt: string | null;
@@ -34,18 +48,16 @@ const formatLastLogin = (iso: string) =>
     minute: '2-digit',
   }).format(new Date(iso));
 
-/** Password awal bila admin tidak mengisinya; harus sama dengan `StaffService.create` di API. */
-const DEFAULT_PASSWORD = { ADMIN: 'Admin123!', CASHIER: 'Kasir123!' } as const;
-
-const SELECT =
-  'min-h-12 w-full rounded-control border-[1.5px] border-line-strong bg-surface px-3.5 text-base text-ink focus:border-primary focus:outline-none';
-
 function AddStaffSheet({ onClose, onCreated }: { onClose: () => void; onCreated: (name: string) => void }) {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [role, setRole] = useState<'ADMIN' | 'CASHIER'>('CASHIER');
+  const [access, setAccess] = useState<StaffAccess>('CASHIER');
+  const [pin, setPin] = useState('');
+  const [positionId, setPositionId] = useState('');
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<keyof CreateStaffInput, string>>>({});
+  const positions = useActivePositions();
+  const noLogin = access === 'NONE';
 
   const create = useMutation({
     mutationFn: (input: CreateStaffInput) => staffFetch<StaffUser>('/staff', { method: 'POST', body: JSON.stringify(input) }),
@@ -56,9 +68,11 @@ function AddStaffSheet({ onClose, onCreated }: { onClose: () => void; onCreated:
     event.preventDefault();
     const parsed = createStaffSchema.safeParse({
       name: name.trim(),
-      email: email.trim(),
-      password: password.trim() || undefined,
-      role,
+      access,
+      email: noLogin ? undefined : email.trim() || undefined,
+      password: noLogin ? undefined : password.trim() || undefined,
+      pin: pin.trim() || undefined,
+      positionId: positionId || undefined,
     });
     if (!parsed.success) {
       setFieldErrors(Object.fromEntries(parsed.error.issues.map((i) => [i.path[0], i.message])));
@@ -78,30 +92,68 @@ function AddStaffSheet({ onClose, onCreated }: { onClose: () => void; onCreated:
           onChange={(e) => setName(e.target.value)}
           error={fieldErrors.name}
         />
-        <Input
-          label="Email Login"
-          type="email"
-          placeholder="nama@email.com"
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
-          error={fieldErrors.email}
-        />
-        <Input
-          label="Password (Opsional)"
-          type="password"
-          autoComplete="new-password"
-          hint={`Password sementara, staf wajib menggantinya saat login pertama. Bila dikosongkan: ${DEFAULT_PASSWORD[role]}.`}
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          error={fieldErrors.password}
-        />
         <label className="flex flex-col gap-1.5 text-sm font-bold text-ink">
-          Peran / Hak Akses
-          <select value={role} onChange={(e) => setRole(e.target.value as 'ADMIN' | 'CASHIER')} className={SELECT}>
-            <option value="CASHIER">Kasir (pesanan &amp; pembayaran)</option>
-            <option value="ADMIN">Administrator (akses lengkap)</option>
+          Hak Akses
+          <select value={access} onChange={(e) => setAccess(e.target.value as StaffAccess)} className={SELECT}>
+            <option value="CASHIER">{ACCESS_OPTION_LABEL.CASHIER}</option>
+            <option value="ADMIN">{ACCESS_OPTION_LABEL.ADMIN}</option>
+            <option value="NONE">{ACCESS_OPTION_LABEL.NONE}</option>
           </select>
         </label>
+        {noLogin ? (
+          <p className="rounded-control bg-primary-soft p-3 text-sm font-semibold text-primary-hover">
+            Karyawan tanpa login tidak punya email atau password dan tidak bisa membuka dashboard. Ia hanya absen di perangkat kasir
+            memakai PIN.
+          </p>
+        ) : (
+          <>
+            <Input
+              label="Email Login"
+              type="email"
+              placeholder="nama@email.com"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              error={fieldErrors.email}
+            />
+            <Input
+              label="Password (Opsional)"
+              type="password"
+              autoComplete="new-password"
+              hint={`Password sementara, staf wajib menggantinya saat login pertama. Bila dikosongkan: ${DEFAULT_PASSWORD[access as 'ADMIN' | 'CASHIER']}.`}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              error={fieldErrors.password}
+            />
+          </>
+        )}
+        <label className="flex flex-col gap-1.5 text-sm font-bold text-ink">
+          {noLogin ? 'Jabatan' : 'Jabatan (Opsional)'}
+          <select
+            value={positionId}
+            onChange={(e) => setPositionId(e.target.value)}
+            disabled={positions.isPending}
+            aria-invalid={Boolean(fieldErrors.positionId)}
+            className={SELECT}
+          >
+            <option value="">{noLogin ? 'Pilih jabatan...' : 'Tanpa jabatan'}</option>
+            {(positions.data ?? []).map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+          {fieldErrors.positionId && <span className="text-sm font-semibold text-danger-strong">{fieldErrors.positionId}</span>}
+        </label>
+        <Input
+          label={noLogin ? 'PIN Absensi (4–6 digit)' : 'PIN Absensi (Opsional)'}
+          type="password"
+          inputMode="numeric"
+          maxLength={6}
+          autoComplete="off"
+          value={pin}
+          onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
+          error={fieldErrors.pin}
+        />
         {create.isError && <AdminNotice notice={{ tone: 'error', text: errorText(create.error, 'Gagal menambahkan staf.') }} />}
         <div className="flex gap-2">
           <Button type="button" variant="secondary" fullWidth onClick={onClose}>
@@ -170,6 +222,8 @@ export function StaffAdmin() {
   const [resetting, setResetting] = useState<StaffUser | null>(null);
   const [deleting, setDeleting] = useState<StaffUser | null>(null);
   const [resettingMfa, setResettingMfa] = useState<StaffUser | null>(null);
+  const [changingAccess, setChangingAccess] = useState<StaffUser | null>(null);
+  const [changingPosition, setChangingPosition] = useState<StaffUser | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
 
   const reload = () => void queryClient.invalidateQueries({ queryKey: ['staff'] });
@@ -207,8 +261,8 @@ export function StaffAdmin() {
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h2 className="text-base font-extrabold text-ink">Daftar Staf &amp; Kasir</h2>
-          <p className="text-sm font-semibold text-muted">Kelola hak akses kasir dan administrator outlet Matwona.</p>
+          <h2 className="text-base font-extrabold text-ink">Daftar Karyawan &amp; Akun Staf</h2>
+          <p className="text-sm font-semibold text-muted">Kelola jabatan dan hak akses karyawan outlet Matwona, termasuk yang hanya absen tanpa login.</p>
         </div>
         <Button onClick={() => setAdding(true)}>+ Tambah Staf Baru</Button>
       </div>
@@ -237,7 +291,7 @@ export function StaffAdmin() {
             <thead className="hidden border-b border-line bg-cream/30 text-xs font-black text-muted uppercase lg:table-header-group">
               <tr>
                 <th className="px-5 py-3.5">Nama &amp; Email</th>
-                <th className="px-5 py-3.5">Peran</th>
+                <th className="px-5 py-3.5">Jabatan &amp; Akses</th>
                 <th className="px-5 py-3.5">Status</th>
                 <th className="px-5 py-3.5">Terakhir Login</th>
                 <th className="px-5 py-3.5 text-right">Aksi</th>
@@ -248,10 +302,15 @@ export function StaffAdmin() {
                 <tr key={u.id} aria-label={u.name} className="flex flex-wrap items-center gap-2 p-4 lg:table-row lg:p-0">
                   <td className="w-full min-w-0 break-words lg:w-auto lg:px-5 lg:py-4">
                     <p className="font-extrabold text-ink">{u.name}</p>
-                    <p className="font-mono text-xs text-muted">{u.email}</p>
+                    <p className="font-mono text-xs text-muted">{u.email ?? 'Tanpa email (absen PIN saja)'}</p>
                   </td>
                   <td className="lg:px-5 lg:py-4">
-                    <Badge tone={u.role === 'ADMIN' ? 'primary' : 'info'}>{u.role === 'ADMIN' ? 'Administrator' : 'Kasir / Staf'}</Badge>
+                    <div className="flex flex-wrap gap-1.5">
+                      <Badge tone={u.access === 'ADMIN' ? 'primary' : u.access === 'CASHIER' ? 'info' : 'neutral'}>
+                        {u.access === 'ADMIN' ? 'Administrator' : u.access === 'CASHIER' ? 'Kasir' : 'Tanpa login'}
+                      </Badge>
+                      <Badge tone={u.positionName ? 'cream' : 'neutral'}>{u.positionName ?? 'Belum ada jabatan'}</Badge>
+                    </div>
                   </td>
                   <td className="flex flex-wrap gap-1.5 lg:table-cell lg:px-5 lg:py-4">
                     <Badge tone={u.isActive ? 'success' : 'neutral'}>{u.isActive ? 'Aktif' : 'Nonaktif'}</Badge>{' '}
@@ -259,7 +318,7 @@ export function StaffAdmin() {
                     {u.mustChangePassword && <Badge tone="warning">Wajib ganti password</Badge>}
                   </td>
                   <td className="text-xs font-semibold whitespace-nowrap text-muted lg:px-5 lg:py-4">
-                    {u.lastLoginAt ? formatLastLogin(u.lastLoginAt) : 'Belum pernah login'}
+                    {u.access === 'NONE' ? 'Tidak login' : u.lastLoginAt ? formatLastLogin(u.lastLoginAt) : 'Belum pernah login'}
                   </td>
                   <td className="w-full lg:w-auto lg:px-5 lg:py-4">
                     <div className="flex flex-wrap items-center gap-2 whitespace-nowrap lg:justify-end">
@@ -271,9 +330,17 @@ export function StaffAdmin() {
                         userName={u.name}
                         onSaved={() => setNotice({ tone: 'success', text: `PIN absensi ${u.name} diperbarui.` })}
                       />
-                      <Button variant="secondary" onClick={() => setResetting(u)}>
-                        Reset Password
+                      <Button variant="secondary" aria-label={`Ubah jabatan ${u.name}`} onClick={() => setChangingPosition(u)}>
+                        Jabatan
                       </Button>
+                      <Button variant="secondary" aria-label={`Ubah hak akses ${u.name}`} onClick={() => setChangingAccess(u)}>
+                        Hak Akses
+                      </Button>
+                      {u.access !== 'NONE' && (
+                        <Button variant="secondary" onClick={() => setResetting(u)}>
+                          Reset Password
+                        </Button>
+                      )}
                       {u.mfaEnabled && (
                         <Button variant="secondary" onClick={() => setResettingMfa(u)}>
                           Reset 2FA
@@ -290,6 +357,8 @@ export function StaffAdmin() {
           </table>
         </Card>
       )}
+
+      <PositionsCard />
 
       <StaffAttendanceCard staff={staff} />
 
@@ -313,6 +382,31 @@ export function StaffAdmin() {
           }}
         />
       )}
+      {changingAccess && (
+        <ChangeAccessSheet
+          user={changingAccess}
+          onClose={() => setChangingAccess(null)}
+          onDone={(message) => {
+            setChangingAccess(null);
+            setNotice({ tone: 'success', text: message });
+            reload();
+            void queryClient.invalidateQueries({ queryKey: ['attendance-staff-options'] });
+          }}
+        />
+      )}
+      {changingPosition && (
+        <ChangePositionSheet
+          user={changingPosition}
+          onClose={() => setChangingPosition(null)}
+          onDone={(message) => {
+            setChangingPosition(null);
+            setNotice({ tone: 'success', text: message });
+            reload();
+            void queryClient.invalidateQueries({ queryKey: ['positions'] });
+            void queryClient.invalidateQueries({ queryKey: ['attendance-staff-options'] });
+          }}
+        />
+      )}
       <ConfirmSheet
         open={deleting !== null}
         title={`Hapus akun ${deleting?.name ?? ''}?`}
@@ -325,7 +419,10 @@ export function StaffAdmin() {
           remove.reset();
         }}
       >
-        <p className="text-sm">Akun yang dihapus tidak bisa dikembalikan. Untuk menghentikan akses sementara, pakai Nonaktifkan.</p>
+        <p className="text-sm">
+          Akun yang dihapus tidak bisa dikembalikan. Staf yang sudah punya riwayat absensi tidak bisa dihapus; pakai Nonaktifkan untuk
+          menghentikan akses.
+        </p>
       </ConfirmSheet>
       <ConfirmSheet
         open={resettingMfa !== null}

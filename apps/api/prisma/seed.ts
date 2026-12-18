@@ -59,6 +59,17 @@ async function main() {
     },
   });
 
+  // Jabatan awal karyawan (FR-021). Hak akses terpisah: users.role, atau NULL untuk karyawan tanpa login.
+  const positions: Record<string, string> = {};
+  for (const name of ['Kasir', 'Dapur', 'Bar']) {
+    const position = await prisma.position.upsert({
+      where: { outletId_name: { outletId: outlet.id, name } },
+      update: {},
+      create: { outletId: outlet.id, name },
+    });
+    positions[name] = position.id;
+  }
+
   const cost = Number(process.env.BCRYPT_COST ?? 12);
   const defaultPinHash = await bcrypt.hash('1234', Math.min(cost, 8));
   await prisma.user.upsert({
@@ -83,6 +94,7 @@ async function main() {
       passwordHash: await bcrypt.hash('Kasir123!', cost),
       pinHash: defaultPinHash,
       role: 'CASHIER',
+      positionId: positions['Kasir'],
     },
   });
 

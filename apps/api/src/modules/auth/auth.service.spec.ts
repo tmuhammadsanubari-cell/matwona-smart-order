@@ -6,7 +6,7 @@ import type { RefreshToken, User } from '../../generated/prisma/client.js';
 import type { PrismaService } from '../../prisma/prisma.service.js';
 import { AuthConfig, LOCKOUT_MS } from './auth.config.js';
 import { AuthService, hashToken, isMfaOutcome } from './auth.service.js';
-import type { AuthResult } from './auth.service.js';
+import type { AuthResult, LoginUser } from './auth.service.js';
 import { totpAt, TOTP_PERIOD_SECONDS } from './totp.js';
 
 const config: AuthConfig = {
@@ -69,7 +69,7 @@ beforeAll(async () => {
   passwordHash = await bcrypt.hash(PASSWORD, config.bcryptCost);
 });
 
-function makeUser(overrides: Partial<User> = {}): User {
+function makeUser(overrides: Partial<User> = {}): LoginUser {
   return {
     id: 'user-1',
     outletId: 'outlet-1',
@@ -78,6 +78,7 @@ function makeUser(overrides: Partial<User> = {}): User {
     passwordHash,
     pinHash: null,
     role: 'CASHIER',
+    positionId: null,
     isActive: true,
     failedLoginCount: 0,
     lockedUntil: null,
@@ -90,7 +91,7 @@ function makeUser(overrides: Partial<User> = {}): User {
     createdAt: new Date(),
     updatedAt: new Date(),
     ...overrides,
-  };
+  } as LoginUser;
 }
 
 function setup(user = makeUser(), extra: Partial<AuthConfig> = {}) {
@@ -422,5 +423,58 @@ describe('2FA TOTP', () => {
       service.disableMfa(user.id, { password: PASSWORD, code: totpAt(secret, later(3)) }, later(3)),
       ErrorCode.FORBIDDEN,
     );
+  });
+});
+
+describe('Karyawan tanpa login (FR-021, S3-32)', () => {
+  /** Meniru hasil pencabutan hak akses: email, password, role dikosongkan. */
+  const demote = (user: User) => Object.assign(user, { email: null, passwordHash: null, role: null });
+
+  it('login ditolak untuk akun yang email/password-nya sudah dikosongkan, dengan pesan yang sama', async () => {
+    const { service, user } = setup();
+    demote(user);
+
+    await expectAppError(service.login({ email: 'kasir@matwona.local', password: PASSWORD }), ErrorCode.UNAUTHORIZED);
+  });
+
+  it('login ditolak bila password kosong walau email masih tersisa (pertahanan berlapis)', async () => {
+    const { service } = setup(makeUser({ passwordHash: null } as unknown as Partial<User>));
+
+    const error = await expectAppError(
+      service.login({ email: 'kasir@matwona.local', password: PASSWORD }),
+      ErrorCode.UNAUTHORIZED,
+    );
+    expect(error.message).toBe('Email atau password salah.');
+  });
+
+  it('access token lama langsung tidak berlaku setelah hak akses dicabut', async () => {
+    const { service, user } = setup();
+    const { accessToken } = await loginOk(service, { email: 'kasir@matwona.local', password: PASSWORD });
+    await expect(service.verifyAccessToken(accessToken)).resolves.toMatchObject({ role: 'CASHIER' });
+
+    demote(user);
+
+    await expectAppError(service.verifyAccessToken(accessToken), ErrorCode.UNAUTHORIZED);
+  });
+
+  it('refresh token lama ditolak dan seluruh sesinya dicabut setelah hak akses dicabut', async () => {
+    const { service, prisma, user } = setup();
+    const { refreshToken } = await loginOk(service, { email: 'kasir@matwona.local', password: PASSWORD });
+
+    demote(user);
+
+    await expectAppError(service.refresh(refreshToken), ErrorCode.UNAUTHORIZED);
+    expect(prisma.tokens.every((t) => t.revokedAt !== null)).toBe(true);
+  });
+
+  it('akun tanpa login tidak bisa mengganti kredensial atau memulai 2FA', async () => {
+    const { service, user } = setup();
+    demote(user);
+
+    await expectAppError(
+      service.updateCredentials(user.id, { currentPassword: PASSWORD, newPassword: 'PasswordBaru2026' }),
+      ErrorCode.UNAUTHORIZED,
+    );
+    await expectAppError(service.setupMfa(user.id), ErrorCode.UNAUTHORIZED);
   });
 });

@@ -151,6 +151,7 @@ model Outlet {
   recommendationModels RecommendationModel[]
   recommendationEvents RecommendationEvent[]
   attendances          StaffAttendance[]
+  positions            Position[]
 
   @@map("outlets")
 }
@@ -159,10 +160,12 @@ model User {
   id               String    @id @default(uuid()) @db.Uuid
   outletId         String    @map("outlet_id") @db.Uuid
   name             String    @db.VarChar(100)
-  email            String    @unique @db.VarChar(150)
-  passwordHash     String    @map("password_hash") @db.VarChar(255)
+  /// NULL = karyawan tanpa login (hanya absensi PIN). Email, password, dan role terisi bersamaan atau kosong bersamaan (CHECK users_login_fields_consistent).
+  email            String?   @unique @db.VarChar(150)
+  passwordHash     String?   @map("password_hash") @db.VarChar(255)
   pinHash          String?   @map("pin_hash") @db.VarChar(255)
-  role             UserRole
+  role             UserRole?
+  positionId       String?   @map("position_id") @db.Uuid
   isActive         Boolean   @default(true) @map("is_active")
   failedLoginCount Int       @default(0) @map("failed_login_count") @db.SmallInt
   lockedUntil      DateTime? @map("locked_until") @db.Timestamptz
@@ -180,6 +183,7 @@ model User {
   updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz
 
   outlet          Outlet            @relation(fields: [outletId], references: [id])
+  position        Position?         @relation(fields: [positionId], references: [id])
   refreshTokens   RefreshToken[]
   handledOrders   Order[]           @relation("OrderHandledBy")
   paidOrders      Order[]           @relation("OrderPaidBy")
@@ -493,6 +497,22 @@ model RecommendationEvent {
 
   @@index([outletId, createdAt])
   @@map("recommendation_events")
+}
+
+/// Jabatan karyawan (label bebas yang diatur admin, mis. Kasir, Dapur, Bar). Terpisah dari hak akses (users.role).
+model Position {
+  id        String   @id @default(uuid()) @db.Uuid
+  outletId  String   @map("outlet_id") @db.Uuid
+  name      String   @db.VarChar(60)
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  outlet Outlet @relation(fields: [outletId], references: [id])
+  users  User[]
+
+  @@unique([outletId, name])
+  @@map("positions")
 }
 
 model StaffAttendance {

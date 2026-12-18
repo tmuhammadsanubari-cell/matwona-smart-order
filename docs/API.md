@@ -169,13 +169,37 @@ Catatan implementasi (S2-04):
 | ✅ | PATCH | `/staff/:id/toggle` | ADMIN |
 | ✅ | PATCH | `/staff/:id/password` | ADMIN |
 | ✅ | PATCH | `/staff/:id/pin` | ADMIN |
+| ✅ | PATCH | `/staff/:id/position` | ADMIN |
+| ✅ | PATCH | `/staff/:id/access` | ADMIN |
+| ✅ | PATCH | `/staff/:id/mfa/reset` | ADMIN |
 | ✅ | DELETE | `/staff/:id` | ADMIN |
 
 Catatan implementasi (diperbarui 9 Des):
 - `GET /promos` → `PromoDto[]` terbaru dulu, termasuk `itemCount` dan `menuItemIds` (kosong = berlaku untuk semua menu).
 - `PUT /promos/:id` menerima perubahan parsial (`updatePromoSchema`, Zod): judul, deskripsi, banner HTTPS, tipe/nilai diskon (PERCENT maks. 100), minimal belanja, kuota, hari aktif, tanggal mulai–selesai (`startsOn <= endsOn`), status aktif, dan `menuItemIds` milik outlet.
 - `POST /promos` divalidasi `createPromoSchema` (Zod): `{ title (2–80), description? (≤ 300), bannerUrl? (HTTPS), discountType: "PERCENT"|"NOMINAL", discountValue (int > 0; maks. 100 untuk PERCENT), minPurchase? (int ≥ 0), maxQuantity? (int ≥ 1 atau null), activeDays? (1–7), startsOn? (YYYY-MM-DD), endsOn? (YYYY-MM-DD ≥ startsOn), menuItemIds? (UUID milik outlet) }`. Response `PromoDto` memuat `bannerUrl`, `maxQuantity`, dan `usedQuantity`.
-- `POST /staff` divalidasi `createStaffSchema` (Zod), menerima `pin` opsional (4–6 digit). `PATCH /staff/:id/pin` body `{ pin }` (4–6 digit, skema `setStaffPinSchema`) → `StaffDto` dengan `hasPin`. Password & PIN di-hash bcrypt memakai `BCRYPT_COST` dari env (FR-030).
+- `POST /staff` divalidasi `createStaffSchema` (Zod) → `StaffDto`. Body: `{ name, access: "NONE"|"CASHIER"|"ADMIN", email?, password?, pin? (4–6 digit), positionId? (UUID) }`. `CASHIER`/`ADMIN`: `email` wajib, `password` opsional (bila kosong dipakai password sementara bawaan dan akun wajib ganti password saat login pertama). `NONE` (karyawan tanpa login): `positionId` dan `pin` **wajib**, `email`/`password` **tidak boleh** dikirim; `users.email`, `password_hash`, `role` dibiarkan NULL. Jabatan harus milik outlet dan aktif. Email dipakai staf lain → 400 `VALIDATION_ERROR`.
+- `StaffDto`: `{ id, name, email (NULL = tanpa login), role (NULL = tanpa login), access, positionId, positionName, isActive, hasPin, mfaEnabled, mustChangePassword, lastLoginAt, createdAt }`.
+- `PATCH /staff/:id/pin` body `{ pin }` (4–6 digit, skema `setStaffPinSchema`) → `StaffDto` dengan `hasPin`. Password & PIN di-hash bcrypt memakai `BCRYPT_COST` dari env (FR-030).
+- `PATCH /staff/:id/position` body `{ positionId: UUID | null }` (`setStaffPositionSchema`). Jabatan baru harus aktif; karyawan tanpa login tidak boleh dikosongkan jabatannya.
+- `PATCH /staff/:id/access` body `{ access, email?, password?, pin? }` (`changeStaffAccessSchema`). Dari `NONE` ke `CASHIER`/`ADMIN`: `email` wajib, password sementara opsional, akun wajib ganti password saat login pertama. Ke `NONE`: staf harus sudah punya PIN (atau kirim `pin`) dan jabatan; email, password, 2FA, dan semua sesi dihapus, PIN dan riwayat absensi tetap. `ADMIN` → `CASHIER` mencabut sesi. Tidak boleh mengubah akses akun sendiri dan tidak boleh ke akses yang sama (400 `VALIDATION_ERROR`). Role dibaca ulang dari DB di setiap request, jadi pencabutan akses berlaku seketika (access token lama → 401).
+- `PATCH /staff/:id/password` dan `PATCH /staff/:id/mfa/reset` ditolak (400) untuk karyawan tanpa login.
+- `DELETE /staff/:id` ditolak (400) bila staf punya riwayat absensi (riwayat ikut terhapus oleh `ON DELETE CASCADE`); pakai `PATCH /staff/:id/toggle`.
+
+## Jabatan Karyawan (FR-021)
+| Status | Method | Endpoint | Auth |
+|---|---|---|---|
+| ✅ | GET | `/positions` | ADMIN |
+| ✅ | POST | `/positions` | ADMIN |
+| ✅ | PATCH | `/positions/:id` | ADMIN |
+| ✅ | PATCH | `/positions/:id/toggle` | ADMIN |
+
+Catatan implementasi (S3-28, S3-29):
+- Jabatan = label posisi kerja (mis. Kasir, Dapur, Bar, Waitress) yang diatur admin; **tidak memberi akses ke sistem**. Hak akses tetap `users.role` (`ADMIN`/`CASHIER`) atau NULL untuk karyawan tanpa login.
+- `PositionDto` = `{ id, name, isActive, staffCount }`. `GET /positions` hanya jabatan aktif; `?includeInactive=true` menyertakan yang nonaktif.
+- `POST /positions` dan `PATCH /positions/:id` body `{ name }` (2–60 karakter). Nama unik per outlet **tanpa membedakan huruf besar/kecil** (400 `VALIDATION_ERROR`).
+- `PATCH /positions/:id/toggle` mengaktifkan/menonaktifkan. **Tidak ada endpoint hapus**: jabatan yang dipakai staf tetap utuh. Jabatan nonaktif tidak bisa dipilih untuk staf baru.
+- Migrasi awal membuat jabatan Kasir, Dapur, Bar per outlet dan mengisi jabatan "Kasir" untuk akun kasir yang sudah ada.
 
 ## Outlet & Operasional (FR-024, FR-026, FR-028, FR-029)
 | Status | Method | Endpoint | Auth |
@@ -203,8 +227,8 @@ Catatan implementasi (S3-11, S3-13, S3-14, S3-15, S3-23):
 | ✅ | GET | `/attendance` | ADMIN |
 
 Catatan implementasi (S3-16):
-- `GET /attendance/staff-options` → `StaffPinOptionDto[]`: `{ id, name, role, hasPin, clockedIn, lastClockInAt }` untuk staf aktif outlet.
-- `POST /attendance/clock` body `{ userId, pin (4–6 digit), action: "IN"|"OUT", note? (≤ 200) }` → `StaffAttendanceDto` `{ id, userId, userName, userRole, clockInAt, clockOutAt, note }`. Staf tidak aktif/outlet lain → 404; PIN belum diatur → 400 `VALIDATION_ERROR`; PIN salah → 401 `UNAUTHORIZED`; `IN` saat masih tercatat masuk atau `OUT` tanpa absen masuk → 400 `VALIDATION_ERROR`.
+- `GET /attendance/staff-options` → `StaffPinOptionDto[]`: `{ id, name, role (NULL = tanpa login), positionName, hasPin, clockedIn, lastClockInAt }` untuk staf aktif outlet, termasuk karyawan tanpa login.
+- `POST /attendance/clock` body `{ userId, pin (4–6 digit), action: "IN"|"OUT", note? (≤ 200) }` → `StaffAttendanceDto` `{ id, userId, userName, userRole (NULL = tanpa login), userPositionName, clockInAt, clockOutAt, note }`. Karyawan tanpa login absen dengan cara yang sama (sesi kasir/admin di perangkat + PIN karyawan). Staf tidak aktif/outlet lain → 404; PIN belum diatur → 400 `VALIDATION_ERROR`; PIN salah → 401 `UNAUTHORIZED`; `IN` saat masih tercatat masuk atau `OUT` tanpa absen masuk → 400 `VALIDATION_ERROR`.
 - Percobaan PIN salah dibatasi **5× per 10 menit per staf** (`429 RATE_LIMITED`, S3-25); reset otomatis setelah PIN benar. Shift terbuka ganda dicegah transaksi + partial unique index PostgreSQL (`WHERE clock_out_at IS NULL`).
 - `GET /attendance?from=YYYY-MM-DD&to=YYYY-MM-DD&userId=` → `StaffAttendanceDto[]` terbaru dulu, maks. 200. Tanggal WIB inklusif; default 7 hari terakhir.
 

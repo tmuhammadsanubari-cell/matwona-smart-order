@@ -12,6 +12,10 @@ export const PIN_MAX_FAILED_ATTEMPTS = 5;
 export const PIN_LOCK_WINDOW_SECONDS = 600;
 export const pinRateLimitKey = (outletId: string, userId: string) => `rl:attendance:pin:${outletId}:${userId}`;
 
+const ATTENDANCE_USER_INCLUDE = {
+  user: { select: { name: true, role: true, position: { select: { name: true } } } },
+} as const;
+
 const isUniqueViolation = (e: unknown) => (e as { code?: string } | null)?.code === 'P2002';
 
 @Injectable()
@@ -25,7 +29,7 @@ export class AttendanceService {
     const [users, openShifts] = await Promise.all([
       this.prisma.user.findMany({
         where: { outletId, isActive: true },
-        select: { id: true, name: true, role: true, pinHash: true },
+        select: { id: true, name: true, role: true, position: { select: { name: true } }, pinHash: true },
         orderBy: { name: 'asc' },
       }),
       this.prisma.staffAttendance.findMany({
@@ -46,6 +50,7 @@ export class AttendanceService {
         id: u.id,
         name: u.name,
         role: u.role,
+        positionName: u.position?.name ?? null,
         hasPin: Boolean(u.pinHash),
         clockedIn: Boolean(openAt),
         lastClockInAt: openAt?.toISOString() ?? null,
@@ -56,7 +61,7 @@ export class AttendanceService {
   async clock(outletId: string, input: AttendanceClockInput): Promise<StaffAttendanceDto> {
     const user = await this.prisma.user.findFirst({
       where: { id: input.userId, outletId, isActive: true },
-      select: { id: true, name: true, role: true, pinHash: true },
+      select: { id: true, name: true, pinHash: true },
     });
     if (!user) {
       throw new AppException(ErrorCode.NOT_FOUND, 'Staf aktif tidak ditemukan.');
@@ -108,7 +113,7 @@ export class AttendanceService {
               userId: user.id,
               note: input.note?.trim() || null,
             },
-            include: { user: { select: { name: true, role: true } } },
+            include: ATTENDANCE_USER_INCLUDE,
           });
           return this.toDto(created);
         }
@@ -123,7 +128,7 @@ export class AttendanceService {
             clockOutAt: new Date(),
             ...(input.note ? { note: input.note.trim() } : {}),
           },
-          include: { user: { select: { name: true, role: true } } },
+          include: ATTENDANCE_USER_INCLUDE,
         });
         return this.toDto(updated);
       });
@@ -149,7 +154,7 @@ export class AttendanceService {
         clockInAt: range,
         ...(userId ? { userId } : {}),
       },
-      include: { user: { select: { name: true, role: true } } },
+      include: ATTENDANCE_USER_INCLUDE,
       orderBy: { clockInAt: 'desc' },
       take: 200,
     });
@@ -162,13 +167,14 @@ export class AttendanceService {
     clockInAt: Date;
     clockOutAt: Date | null;
     note: string | null;
-    user: { name: string; role: 'ADMIN' | 'CASHIER' };
+    user: { name: string; role: 'ADMIN' | 'CASHIER' | null; position: { name: string } | null };
   }): StaffAttendanceDto {
     return {
       id: row.id,
       userId: row.userId,
       userName: row.user.name,
       userRole: row.user.role,
+      userPositionName: row.user.position?.name ?? null,
       clockInAt: row.clockInAt.toISOString(),
       clockOutAt: row.clockOutAt?.toISOString() ?? null,
       note: row.note,
